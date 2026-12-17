@@ -1,0 +1,25 @@
+flowchart LR
+    User["User Browser\n(React 18 + TS + Tailwind)\nHosted: AWS Amplify"]
+    APIGW["Amazon API Gateway\n(HTTP API + CORS)\n/health, /recipes/*"]
+    APILambda["API Lambda\n(andaaz-se-api | Python 3.12)\nPresign, StartJob, Read/List"]
+    S3["Amazon S3 (Private Bucket)\nandaaz-se-media-<account-id>\nraw-audio/{id}.{ext}\ntranscripts/{id}.json"]
+    Transcribe["Amazon Transcribe\nBatch Job (en-IN / ta-IN / hi-IN)\nWrites JSON to S3"]
+    EventBridge["Amazon EventBridge\nRule: Transcribe Job State Change\nCOMPLETED / FAILED (prefix: andaaz-)"]
+    ProcLambda["Processor Lambda\n(andaaz-se-processor | Docker ECR)\nAWS Strands Agents SDK + Pydantic\n2-Pass Anti-Hallucination Audit"]
+    Bedrock["Amazon Bedrock\nClaude Haiku / Amazon Nova\nStructured JSON Inference"]
+    DDB["Amazon DynamoDB\n(AndaazSeRecipes - On-Demand)\nPK: FAMILY#<id>, SK: RECIPE#<id>\nGSI1-ByCreatedAt"]
+    CW["Amazon CloudWatch\nStructured JSON Logs & Billing Alarms"]
+
+    User -- "1,4,12. HTTP API calls" --> APIGW
+    APIGW --> APILambda
+    APILambda -- "2,13. Read/Write Metadata" --> DDB
+    User -- "3. Direct S3 Presigned PUT / GET" --> S3
+    APILambda -- "5. StartTranscriptionJob" --> Transcribe
+    Transcribe -- "6. Read raw-audio & Write transcript JSON" --> S3
+    Transcribe -- "7. Job State Change Event" --> EventBridge
+    EventBridge -- "8. Invoke Async" --> ProcLambda
+    ProcLambda -- "9. Read transcripts/{id}.json" --> S3
+    ProcLambda -- "10. 2-Pass Strands Extraction & Audit" --> Bedrock
+    ProcLambda -- "11. Save READY / FAILED Recipe" --> DDB
+    APILambda -. "Logs" .-> CW
+    ProcLambda -. "Logs" .-> CW

@@ -1,0 +1,7 @@
+[tool.pyright]
+pythonVersion = "3.12"
+extraPaths = [
+  "backend/recipe_processor",
+  "backend/api_handler",
+  "backend/tests",
+]

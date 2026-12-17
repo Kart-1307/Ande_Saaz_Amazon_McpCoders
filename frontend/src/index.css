@@ -1,0 +1,58 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  body {
+    background-color: #FAF5EC;
+    color: #2D1E17;
+    overflow-x: hidden;
+  }
+}
+
+/* Subtle tactile paper-grain overlay */
+.bg-parchment-grain {
+  background-image:
+    radial-gradient(circle at 15% 15%, rgba(200, 90, 50, 0.08), transparent 42%),
+    radial-gradient(circle at 85% 10%, rgba(217, 155, 38, 0.10), transparent 38%),
+    radial-gradient(circle at 75% 85%, rgba(78, 110, 88, 0.07), transparent 45%);
+}
+
+@keyframes dashFlow {
+  to {
+    stroke-dashoffset: -32;
+  }
+}
+
+.animate-dash-flow {
+  stroke-dasharray: 8 8;
+  animation: dashFlow 1.1s linear infinite;
+}
+
+@keyframes floatSlow {
+  0%, 100% {
+    transform: translateY(0px);
+  }
+  50% {
+    transform: translateY(-6px);
+  }
+}
+
+.animate-float-slow {
+  animation: floatSlow 5s ease-in-out infinite;
+}
+
+@media print {
+  header,
+  footer,
+  .no-print {
+    display: none !important;
+  }
+  body {
+    background: #ffffff !important;
+    color: #111111 !important;
+  }
+  .print-only {
+    display: block !important;
+  }
+}

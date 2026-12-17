@@ -1,0 +1,412 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Transform: AWS::Serverless-2016-10-31
+Description: >
+  Andaaz Se - Preserving Traditional Recipes Through Voice & AI
+  Serverless Event-Driven Stack (S3, DynamoDB, API Gateway HTTP API,
+  API Lambda, ECR Processor Lambda with Strands + Bedrock, EventBridge).
+
+Parameters:
+  BedrockModelId:
+    Type: String
+    Default: anthropic.claude-3-haiku-20240307-v1:0
+    Description: Amazon Bedrock model ID used by Strands Agent (e.g., Claude Haiku or Amazon Nova)
+  AllowedOrigin:
+    Type: String
+    Default: http://localhost:5173
+    Description: Frontend origin allowed for S3 CORS and API Gateway CORS (set to Amplify URL in prod)
+  AmplifyOrigin:
+    Type: String
+    Default: https://main.example.amplifyapp.com
+    Description: AWS Amplify production frontend URL for S3/API CORS
+  BillingAlertEmail:
+    Type: String
+    Default: ""
+    Description: Optional email for SNS billing alarm notifications (leave blank to skip subscription)
+
+Conditions:
+  HasBillingEmail: !Not [!Equals [!Ref BillingAlertEmail, ""]]
+
+Globals:
+  Function:
+    Tracing: Active
+
+Resources:
+  # ---------------------------------------------------------------------------
+  # 1. Private S3 Bucket for Permanent Raw Audio & Expiring Transcribe JSON
+  # ---------------------------------------------------------------------------
+  MediaBucket:
+    Type: AWS::S3::Bucket
+    Properties:
+      BucketName: !Sub "andaaz-se-media-${AWS::AccountId}"
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+          - ServerSideEncryptionByDefault:
+              SSEAlgorithm: AES256
+      CorsConfiguration:
+        CorsRules:
+          - AllowedHeaders:
+              - "*"
+            AllowedMethods:
+              - PUT
+              - GET
+              - HEAD
+            AllowedOrigins:
+              - !Ref AllowedOrigin
+              - !Ref AmplifyOrigin
+            ExposedHeaders:
+              - ETag
+              - Content-Length
+              - Content-Type
+            MaxAge: 3600
+      LifecycleConfiguration:
+        Rules:
+          - Id: ExpireTranscriptsAfter30Days
+            Prefix: transcripts/
+            Status: Enabled
+            ExpirationInDays: 30
+
+  # ---------------------------------------------------------------------------
+  # 2. Single-Table DynamoDB (AndaazSeRecipes) with GSI1-ByCreatedAt
+  # ---------------------------------------------------------------------------
+  RecipesTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: AndaazSeRecipes
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: PK
+          AttributeType: S
+        - AttributeName: SK
+          AttributeType: S
+        - AttributeName: GSI1PK
+          AttributeType: S
+        - AttributeName: GSI1SK
+          AttributeType: S
+      KeySchema:
+        - AttributeName: PK
+          KeyType: HASH
+        - AttributeName: SK
+          KeyType: RANGE
+      GlobalSecondaryIndexes:
+        - IndexName: GSI1-ByCreatedAt
+          KeySchema:
+            - AttributeName: GSI1PK
+              KeyType: HASH
+            - AttributeName: GSI1SK
+              KeyType: RANGE
+          Projection:
+            ProjectionType: ALL
+
+  # ---------------------------------------------------------------------------
+  # 3. API Gateway HTTP API (CORS enabled)
+  # ---------------------------------------------------------------------------
+  HttpApi:
+    Type: AWS::Serverless::HttpApi
+    Properties:
+      Name: andaaz-se-http-api
+      CorsConfiguration:
+        AllowOrigins:
+          - !Ref AllowedOrigin
+          - !Ref AmplifyOrigin
+        AllowMethods:
+          - GET
+          - POST
+          - DELETE
+          - OPTIONS
+        AllowHeaders:
+          - Content-Type
+          - Authorization
+        MaxAge: 3600
+
+  # ---------------------------------------------------------------------------
+  # 4. Least-Privilege IAM Role for andaaz-se-processor (Docker Lambda)
+  # ---------------------------------------------------------------------------
+  ProcessorFunctionRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: !Sub "andaaz-se-processor-role-${AWS::Region}"
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: lambda.amazonaws.com
+            Action: sts:AssumeRole
+      ManagedPolicyArns:
+        - arn:aws:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole
+      Policies:
+        - PolicyName: ProcessorLeastPrivilege
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action:
+                  - s3:GetObject
+                Resource: !Sub "${MediaBucket.Arn}/transcripts/*"
+              - Effect: Allow
+                Action:
+                  - bedrock:InvokeModel
+                  - bedrock:InvokeModelWithResponseStream
+                Resource: "*"
+              - Effect: Allow
+                Action:
+                  - dynamodb:GetItem
+                  - dynamodb:UpdateItem
+                  - dynamodb:Query
+                Resource:
+                  - !GetAtt RecipesTable.Arn
+                  - !Sub "${RecipesTable.Arn}/index/*"
+              - Effect: Allow
+                Action:
+                  - transcribe:GetTranscriptionJob
+                Resource: "*"
+
+  # ---------------------------------------------------------------------------
+  # 5. Processor Lambda (Docker Container Image via ECR)
+  # ---------------------------------------------------------------------------
+  ProcessorFunction:
+    Type: AWS::Serverless::Function
+    Metadata:
+      DockerTag: python3.12-v1
+      DockerContext: ../backend/recipe_processor
+      Dockerfile: Dockerfile
+    Properties:
+      FunctionName: andaaz-se-processor
+      PackageType: Image
+      Architectures:
+        - x86_64
+      MemorySize: 1024
+      Timeout: 120
+      Role: !GetAtt ProcessorFunctionRole.Arn
+      Environment:
+        Variables:
+          MEDIA_BUCKET: !Ref MediaBucket
+          RECIPES_TABLE: !Ref RecipesTable
+          BEDROCK_MODEL_ID: !Ref BedrockModelId
+          AWS_REGION_NAME: !Ref AWS::Region
+
+  # ---------------------------------------------------------------------------
+  # 6. Least-Privilege IAM Role for andaaz-se-api (Python 3.12 Zip Lambda)
+  # ---------------------------------------------------------------------------
+  ApiFunctionRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: !Sub "andaaz-se-api-role-${AWS::Region}"
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: lambda.amazonaws.com
+            Action: sts:AssumeRole
+      ManagedPolicyArns:
+        - arn:aws:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole
+      Policies:
+        - PolicyName: ApiLeastPrivilege
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action:
+                  - s3:PutObject
+                  - s3:GetObject
+                  - s3:DeleteObject
+                Resource:
+                  - !Sub "${MediaBucket.Arn}/raw-audio/*"
+                  - !Sub "${MediaBucket.Arn}/transcripts/*"
+              - Effect: Allow
+                Action:
+                  - s3:ListBucket
+                Resource: !GetAtt MediaBucket.Arn
+              - Effect: Allow
+                Action:
+                  - transcribe:StartTranscriptionJob
+                  - transcribe:GetTranscriptionJob
+                Resource: "*"
+              - Effect: Allow
+                Action:
+                  - dynamodb:PutItem
+                  - dynamodb:GetItem
+                  - dynamodb:UpdateItem
+                  - dynamodb:DeleteItem
+                  - dynamodb:Query
+                Resource:
+                  - !GetAtt RecipesTable.Arn
+                  - !Sub "${RecipesTable.Arn}/index/*"
+              - Effect: Allow
+                Action:
+                  - lambda:InvokeFunction
+                Resource: !GetAtt ProcessorFunction.Arn
+
+  # ---------------------------------------------------------------------------
+  # 7. API Lambda (Python 3.12)
+  # ---------------------------------------------------------------------------
+  ApiFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: andaaz-se-api
+      CodeUri: ../backend/api_handler
+      Handler: app.lambda_handler
+      Runtime: python3.12
+      MemorySize: 256
+      Timeout: 15
+      Role: !GetAtt ApiFunctionRole.Arn
+      Environment:
+        Variables:
+          MEDIA_BUCKET: !Ref MediaBucket
+          RECIPES_TABLE: !Ref RecipesTable
+          PROCESSOR_FUNCTION_NAME: !GetAtt ProcessorFunction.Arn
+          ALLOWED_ORIGIN: !Ref AllowedOrigin
+      Events:
+        Health:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref HttpApi
+            Path: /health
+            Method: GET
+        CreateUploadUrl:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref HttpApi
+            Path: /recipes/upload-url
+            Method: POST
+        StartProcess:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref HttpApi
+            Path: /recipes/{recipeId}/process
+            Method: POST
+        CreateClarifyUploadUrl:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref HttpApi
+            Path: /recipes/{recipeId}/clarify-url
+            Method: POST
+        StartClarifyProcess:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref HttpApi
+            Path: /recipes/{recipeId}/clarify
+            Method: POST
+        GetRecipe:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref HttpApi
+            Path: /recipes/{recipeId}
+            Method: GET
+        ListRecipes:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref HttpApi
+            Path: /recipes
+            Method: GET
+        DeleteRecipe:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref HttpApi
+            Path: /recipes/{recipeId}
+            Method: DELETE
+
+  # ---------------------------------------------------------------------------
+  # 8. EventBridge Rule: Transcribe COMPLETED / FAILED (prefix andaaz-)
+  # ---------------------------------------------------------------------------
+  TranscribeStateChangeRule:
+    Type: AWS::Events::Rule
+    Properties:
+      Name: andaaz-se-transcribe-events
+      Description: Trigger andaaz-se-processor when andaaz-* Transcribe jobs complete or fail
+      EventPattern:
+        source:
+          - aws.transcribe
+        detail-type:
+          - Transcribe Job State Change
+        detail:
+          TranscriptionJobStatus:
+            - COMPLETED
+            - FAILED
+          TranscriptionJobName:
+            - prefix: andaaz-
+      State: ENABLED
+      Targets:
+        - Arn: !GetAtt ProcessorFunction.Arn
+          Id: AndaazSeProcessorTarget
+
+  PermissionForEventsToInvokeProcessor:
+    Type: AWS::Lambda::Permission
+    Properties:
+      FunctionName: !Ref ProcessorFunction
+      Action: lambda:InvokeFunction
+      Principal: events.amazonaws.com
+      SourceArn: !GetAtt TranscribeStateChangeRule.Arn
+
+  # ---------------------------------------------------------------------------
+  # 9. Cost Guardrail: CloudWatch Billing Alarms ($5 & $15)
+  # ---------------------------------------------------------------------------
+  BillingAlarmTopic:
+    Type: AWS::SNS::Topic
+    Condition: HasBillingEmail
+    Properties:
+      TopicName: andaaz-se-billing-alerts
+      Subscription:
+        - Endpoint: !Ref BillingAlertEmail
+          Protocol: email
+
+  BillingAlarm5USD:
+    Type: AWS::CloudWatch::Alarm
+    Condition: HasBillingEmail
+    Properties:
+      AlarmName: AndaazSe-Billing-5USD
+      AlarmDescription: Alert when estimated AWS charges exceed $5
+      Namespace: AWS/Billing
+      MetricName: EstimatedCharges
+      Dimensions:
+        - Name: Currency
+          Value: USD
+      Statistic: Maximum
+      Period: 21600
+      EvaluationPeriods: 1
+      Threshold: 5
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      AlarmActions:
+        - !Ref BillingAlarmTopic
+
+  BillingAlarm15USD:
+    Type: AWS::CloudWatch::Alarm
+    Condition: HasBillingEmail
+    Properties:
+      AlarmName: AndaazSe-Billing-15USD
+      AlarmDescription: Alert when estimated AWS charges exceed $15
+      Namespace: AWS/Billing
+      MetricName: EstimatedCharges
+      Dimensions:
+        - Name: Currency
+          Value: USD
+      Statistic: Maximum
+      Period: 21600
+      EvaluationPeriods: 1
+      Threshold: 15
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      AlarmActions:
+        - !Ref BillingAlarmTopic
+
+Outputs:
+  HttpApiUrl:
+    Description: Invoke URL for the Andaaz Se HTTP API
+    Value: !Sub "https://${HttpApi}.execute-api.${AWS::Region}.amazonaws.com"
+  MediaBucketName:
+    Description: Private S3 bucket for audio and transcripts
+    Value: !Ref MediaBucket
+  RecipesTableName:
+    Description: DynamoDB table name
+    Value: !Ref RecipesTable
+  ApiLambdaName:
+    Description: API Handler Lambda function name
+    Value: !Ref ApiFunction
+  ProcessorLambdaName:
+    Description: Strands Processor Lambda function name
+    Value: !Ref ProcessorFunction
