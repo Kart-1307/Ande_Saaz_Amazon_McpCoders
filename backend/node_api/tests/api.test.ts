@@ -8,6 +8,7 @@ import { DatabaseSync } from 'node:sqlite';
 import test from 'node:test';
 import { env } from '../src/config/env.js';
 import { createApp } from '../src/app.js';
+import { auditStructuredRecipeDeterministically } from '../src/services/ai/bedrockExtractionService.js';
 import { SimulatedStrandsExtractionService } from '../src/services/ai/recipeExtractionInterface.js';
 import { SimulatedTranscriptionService } from '../src/services/ai/transcriptionInterface.js';
 import { SqliteRecipeRepository } from '../src/services/db/sqliteRecipeRepo.js';
@@ -56,7 +57,15 @@ test('Node API end-to-end recipe CRUD, audio vault, and simulated demo processin
   db.close();
 
   const prevDbPath = env.authDbPath;
+  const prevSim = env.simulateAiPipeline;
+  const prevBucket = env.s3Bucket;
+  const prevTable = env.dynamoTable;
+  const prevBus = env.eventBridgeBusName;
   env.authDbPath = dbPath;
+  env.simulateAiPipeline = true;
+  env.s3Bucket = '';
+  env.dynamoTable = '';
+  env.eventBridgeBusName = '';
 
   const repo = new SqliteRecipeRepository(dbPath);
   const storage = new LocalAudioStorageService(audioDir, 'http://127.0.0.1:0');
@@ -65,7 +74,7 @@ test('Node API end-to-end recipe CRUD, audio vault, and simulated demo processin
     storage,
     transcription: new SimulatedTranscriptionService(),
     extraction: new SimulatedStrandsExtractionService(),
-    eventBridge: new EventBridgeService(),
+    eventBridge: new EventBridgeService(''),
   });
 
   const server = app.listen(0, '127.0.0.1');
@@ -214,8 +223,52 @@ test('Node API end-to-end recipe CRUD, audio vault, and simulated demo processin
     assert.equal(listBody.items.length, 0);
   } finally {
     env.authDbPath = prevDbPath;
+    env.simulateAiPipeline = prevSim;
+    env.s3Bucket = prevBucket;
+    env.dynamoTable = prevTable;
+    env.eventBridgeBusName = prevBus;
     server.close();
     server.closeAllConnections?.();
     fs.rmSync(tempDir, { recursive: true, force: true });
   }
+});
+
+test('Bedrock deterministic audit strips fabricated measurements and preserves vague phrases', () => {
+  const raw = 'First add some ghee, then roast cashews until golden and add a little salt.';
+  const audited = auditStructuredRecipeDeterministically(
+    {
+      dishName: 'Carrot Halwa',
+      summary: 'Traditional halwa',
+      ingredients: [
+        { name: 'Ghee', spokenQuantity: '2 tbsp', isVague: false, provenance: 'explicit' },
+        { name: 'Sugar', spokenQuantity: 'half cup', isVague: false, provenance: 'explicit' },
+        { name: 'Salt', spokenQuantity: 'a little', isVague: false, provenance: 'explicit' },
+      ],
+      steps: [
+        {
+          stepNumber: 1,
+          instruction: 'Add 2 tbsp ghee and roast cashews.',
+          sensoryCues: ['Visual: golden'],
+          explicitTiming: '10 minutes',
+          provenance: 'explicit',
+        },
+      ],
+      cookingTips: [],
+      culturalExpressions: [],
+      aiOrganizedNotes: [],
+      missingInformation: [],
+    },
+    raw
+  );
+
+  assert.equal(audited.ingredients[0].spokenQuantity, 'not specified');
+  assert.equal(audited.ingredients[0].isVague, true);
+  assert.equal(audited.ingredients[1].spokenQuantity, 'not specified');
+  assert.equal(audited.ingredients[1].isVague, true);
+  assert.equal(audited.ingredients[2].spokenQuantity, 'a little');
+  assert.equal(audited.ingredients[2].isVague, true);
+  assert.equal(audited.steps[0].explicitTiming, null);
+  assert.ok(audited.missingInformation.some((m) => m.includes('Ghee')));
+  assert.ok(audited.missingInformation.some((m) => m.includes('Sugar')));
+  assert.ok(audited.missingInformation.some((m) => m.includes('Step 1')));
 });

@@ -6,6 +6,8 @@ import {
   isS3Configured,
 } from './config/env.js';
 import { registerRoutes, type ApiDependencies } from './routes/recipes.js';
+import { AwsTranscribeService } from './services/ai/awsTranscribeService.js';
+import { BedrockExtractionService } from './services/ai/bedrockExtractionService.js';
 import { SimulatedStrandsExtractionService } from './services/ai/recipeExtractionInterface.js';
 import { SimulatedTranscriptionService } from './services/ai/transcriptionInterface.js';
 import { DynamoRecipeRepository } from './services/db/dynamoRecipeRepo.js';
@@ -24,11 +26,19 @@ export function createDefaultDependencies(): ApiDependencies {
     ? new S3AudioStorageService()
     : new LocalAudioStorageService();
 
+  const useLiveAwsAi = !env.simulateAiPipeline && isS3Configured();
+  const transcription = useLiveAwsAi
+    ? new AwsTranscribeService()
+    : new SimulatedTranscriptionService();
+  const extraction = !env.simulateAiPipeline
+    ? new BedrockExtractionService()
+    : new SimulatedStrandsExtractionService();
+
   return {
     repo,
     storage,
-    transcription: new SimulatedTranscriptionService(),
-    extraction: new SimulatedStrandsExtractionService(),
+    transcription,
+    extraction,
     eventBridge: new EventBridgeService(),
   };
 }

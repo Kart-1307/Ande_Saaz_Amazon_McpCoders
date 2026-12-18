@@ -16,20 +16,24 @@ export interface ExtractionRequest {
 
 export interface ExtractionResult {
   structuredRecipe: StructuredRecipe;
-  isDemo: true;
+  isDemo: boolean;
   notice: string;
+}
+
+export interface ClarificationMergeOptions {
+  originalTranscript?: string;
+  languageMode?: LanguageMode;
 }
 
 /**
  * Modular AI extraction & verification interface.
- * Swap SimulatedStrandsExtractionService for Amazon Bedrock + Strands Agents later
- * without modifying frontend UI components.
  */
 export interface IRecipeExtractionService {
   extract(request: ExtractionRequest): Promise<ExtractionResult>;
   mergeClarification(
     existing: StructuredRecipe,
-    clarificationTranscript: string
+    clarificationTranscript: string,
+    options?: ClarificationMergeOptions
   ): Promise<ExtractionResult>;
 }
 

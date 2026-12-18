@@ -1,3 +1,4 @@
+import { env, isS3Configured } from '../config/env.js';
 import type {
   ProcessingStageItem,
   RecipeRecord,
@@ -9,7 +10,11 @@ import type { RecipeRepository } from './db/recipeRepoInterface.js';
 import type { EventBridgeService } from './events/eventBridgeService.js';
 import { logStructured } from './logger.js';
 
-export function buildInitialStages(now: string | null = null): ProcessingStageItem[] {
+export function buildInitialStages(
+  now: string | null = null,
+  liveAws = !env.simulateAiPipeline && isS3Configured()
+): ProcessingStageItem[] {
+  const mode: 'real' | 'simulated_demo' = liveAws ? 'real' : 'simulated_demo';
   return [
     {
       key: 'AUDIO_UPLOADED',
@@ -21,26 +26,32 @@ export function buildInitialStages(now: string | null = null): ProcessingStageIt
     },
     {
       key: 'TRANSCRIPTION_PENDING',
-      label: 'Transcription pending',
-      description: 'Demo – Not Actually Transcribed (Amazon Transcribe adapter ready).',
+      label: liveAws ? 'Amazon Transcribe' : 'Transcription pending',
+      description: liveAws
+        ? 'Amazon Transcribe Batch converting spoken audio to text.'
+        : 'Demo – Not Actually Transcribed (Amazon Transcribe adapter ready).',
       status: 'pending',
-      executionMode: 'simulated_demo',
+      executionMode: mode,
       updatedAt: null,
     },
     {
       key: 'EXTRACTION_PENDING',
-      label: 'Recipe extraction pending',
-      description: 'Demo – Simulated AI extraction preserving vague measurements.',
+      label: liveAws ? 'Amazon Bedrock Extraction' : 'Recipe extraction pending',
+      description: liveAws
+        ? `Amazon Bedrock (${env.bedrockModelId}) structuring ingredients & steps.`
+        : 'Demo – Simulated AI extraction preserving vague measurements.',
       status: 'pending',
-      executionMode: 'simulated_demo',
+      executionMode: mode,
       updatedAt: null,
     },
     {
       key: 'VERIFICATION_PENDING',
-      label: 'Recipe verification pending',
-      description: 'Demo – Anti-hallucination check & missing-details audit.',
+      label: liveAws ? 'Anti-Hallucination Audit' : 'Recipe verification pending',
+      description: liveAws
+        ? 'Pass 2 Bedrock + deterministic audit verifying spoken quantities.'
+        : 'Demo – Anti-hallucination check & missing-details audit.',
       status: 'pending',
-      executionMode: 'simulated_demo',
+      executionMode: mode,
       updatedAt: null,
     },
     {
@@ -96,7 +107,7 @@ export class SimulatedProcessingPipeline {
   async run(
     userId: number,
     recipeId: string,
-    stepDelayMs = 950
+    stepDelayMs = env.simulateAiPipeline ? 950 : 0
   ): Promise<RecipeRecord | null> {
     const initial = await this.repo.getRecipe(userId, recipeId);
     if (!initial) return null;
@@ -130,7 +141,7 @@ export class SimulatedProcessingPipeline {
         audioS3Key: initial.audioS3Key,
       });
 
-      await delay(stepDelayMs);
+      if (stepDelayMs > 0) await delay(stepDelayMs);
       await advance('TRANSCRIPTION_PENDING', 'TRANSCRIPTION_PENDING');
 
       const transcriptRes = await this.transcription.transcribe({
@@ -143,16 +154,22 @@ export class SimulatedProcessingPipeline {
         speakerName: initial.speakerName,
       });
 
-      await this.eventBridge.publish('RecipeDemoTranscriptionCompleted', {
-        recipeId,
-        userId,
-        isDemo: true,
-      });
+      await this.eventBridge.publish(
+        transcriptRes.isDemo ? 'RecipeDemoTranscriptionCompleted' : 'RecipeTranscriptionCompleted',
+        {
+          recipeId,
+          userId,
+          isDemo: transcriptRes.isDemo,
+          transcribeJobName: transcriptRes.transcribeJobName,
+        }
+      );
 
-      await delay(stepDelayMs);
+      if (stepDelayMs > 0) await delay(stepDelayMs);
       await advance('EXTRACTION_PENDING', 'EXTRACTION_PENDING', {
         rawTranscript: transcriptRes.transcript,
-        isDemoTranscription: true,
+        transcriptS3Key: transcriptRes.transcriptS3Key ?? null,
+        transcribeJobName: transcriptRes.transcribeJobName,
+        isDemoTranscription: transcriptRes.isDemo,
         transcriptionNotice: transcriptRes.notice,
       });
 
@@ -165,22 +182,24 @@ export class SimulatedProcessingPipeline {
         sampleKey: transcriptRes.sampleKey,
       });
 
-      await delay(stepDelayMs);
+      if (stepDelayMs > 0) await delay(stepDelayMs);
       await advance('VERIFICATION_PENDING', 'VERIFICATION_PENDING', {
         structuredRecipe: extracted.structuredRecipe,
-        isDemoExtraction: true,
+        isDemoExtraction: extracted.isDemo,
         extractionNotice: extracted.notice,
       });
 
-      await delay(stepDelayMs);
+      if (stepDelayMs > 0) await delay(stepDelayMs);
       const finalTitle = initial.title || extracted.structuredRecipe.dishName;
       const readyRecord = await advance('READY', 'READY', {
         title: finalTitle,
         rawTranscript: transcriptRes.transcript,
+        transcriptS3Key: transcriptRes.transcriptS3Key ?? null,
+        transcribeJobName: transcriptRes.transcribeJobName,
         structuredRecipe: extracted.structuredRecipe,
-        isDemoTranscription: true,
+        isDemoTranscription: transcriptRes.isDemo,
         transcriptionNotice: transcriptRes.notice,
-        isDemoExtraction: true,
+        isDemoExtraction: extracted.isDemo,
         extractionNotice: extracted.notice,
         errorMessage: null,
       });
@@ -188,22 +207,24 @@ export class SimulatedProcessingPipeline {
       await this.eventBridge.publish('RecipeReady', {
         recipeId,
         userId,
-        isDemo: true,
+        isDemo: transcriptRes.isDemo || extracted.isDemo,
       });
 
       await this.repo.logActivity({
         activityId: `act_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
         userId,
         recipeId,
-        action: 'DEMO_PROCESSED',
+        action: transcriptRes.isDemo ? 'DEMO_PROCESSED' : 'RECIPE_UPDATED',
         title: finalTitle,
-        detail: `Audio archived (${initial.storageBackend}) & demo transcript/recipe prepared.`,
+        detail: transcriptRes.isDemo
+          ? `Audio archived (${initial.storageBackend}) & demo transcript/recipe prepared.`
+          : `Transcribed via Amazon Transcribe & structured with Amazon Bedrock (${env.bedrockModelId}).`,
         createdAt: new Date().toISOString(),
       });
 
       return readyRecord;
     } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Simulated processing failed.';
+      const msg = err instanceof Error ? err.message : 'Processing failed.';
       logStructured('ERROR', 'Pipeline failed', { recipeId, userId, error: msg });
       return this.repo.updateRecipe(userId, recipeId, {
         status: 'FAILED',
@@ -213,3 +234,5 @@ export class SimulatedProcessingPipeline {
     }
   }
 }
+
+export const RecipeProcessingPipeline = SimulatedProcessingPipeline;

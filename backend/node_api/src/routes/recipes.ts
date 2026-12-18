@@ -3,9 +3,11 @@ import type { Express, Request, Response } from 'express';
 import { z } from 'zod';
 import {
   env,
+  isBedrockConfigured,
   isDynamoConfigured,
   isEventBridgeConfigured,
   isS3Configured,
+  isTranscribeConfigured,
 } from '../config/env.js';
 import { type AuthenticatedRequest, requireAuth } from '../middleware/auth.js';
 import type { IRecipeExtractionService } from '../services/ai/recipeExtractionInterface.js';
@@ -160,6 +162,7 @@ export function registerRoutes(app: Express, deps: ApiDependencies): void {
 
   // Health & architecture capabilities probe
   app.get('/health', (_req: Request, res: Response) => {
+    const liveAi = !env.simulateAiPipeline && isS3Configured();
     res.json({
       ok: true,
       service: 'andaaz-se-node-api',
@@ -169,14 +172,16 @@ export function registerRoutes(app: Express, deps: ApiDependencies): void {
         s3: isS3Configured(),
         dynamodb: isDynamoConfigured(),
         eventBridge: isEventBridgeConfigured(),
-        transcribe: false, // Intentionally simulated in this stage
-        bedrock: false, // Intentionally simulated in this stage
+        transcribe: isTranscribeConfigured(),
+        bedrock: isBedrockConfigured(),
         cognito: false, // Using local SQLite + JWT auth service
       },
-      simulationMode: {
-        transcription: 'Demo – Not Actually Transcribed',
-        extraction: 'Demo – Simulated AI Extraction (Bedrock & Strands Ready)',
-      },
+      simulationMode: liveAi
+        ? null
+        : {
+            transcription: 'Demo – Not Actually Transcribed',
+            extraction: 'Demo – Simulated AI Extraction (Bedrock & Strands Ready)',
+          },
     });
   });
 
@@ -356,12 +361,13 @@ export function registerRoutes(app: Express, deps: ApiDependencies): void {
 
     const upload = await storage.createPresignedUploadUrl(audioS3Key, baseMime, 900);
 
+    const liveMode = !env.simulateAiPipeline && isS3Configured();
     const record: RecipeRecord = {
       recipeId,
       userId: user.userId,
       familyId: user.familyId,
       status: 'AWAITING_UPLOAD',
-      processingStages: buildInitialStages(null),
+      processingStages: buildInitialStages(null, liveMode),
       title: titleHint || null,
       speakerName,
       category: category as RecipeCategory,
@@ -371,10 +377,14 @@ export function registerRoutes(app: Express, deps: ApiDependencies): void {
       audioFileName: fileName,
       audioSizeBytes: fileSizeBytes,
       storageBackend: storage.backendName,
-      isDemoTranscription: true,
-      transcriptionNotice: 'Demo – Not Actually Transcribed',
-      isDemoExtraction: true,
-      extractionNotice: 'Demo – Simulated AI Extraction (Amazon Bedrock & Strands Agents Ready)',
+      isDemoTranscription: !liveMode,
+      transcriptionNotice: liveMode
+        ? 'Pending Amazon Transcribe (Batch)'
+        : 'Demo – Not Actually Transcribed',
+      isDemoExtraction: !liveMode,
+      extractionNotice: liveMode
+        ? `Pending Amazon Bedrock (${env.bedrockModelId})`
+        : 'Demo – Simulated AI Extraction (Amazon Bedrock & Strands Agents Ready)',
       rawTranscript: null,
       structuredRecipe: null,
       clarificationHistory: [],
@@ -458,14 +468,15 @@ export function registerRoutes(app: Express, deps: ApiDependencies): void {
       createdAt: now,
     });
 
-    const stepDelay = parsed.data.simulateDelayMs ?? 900;
-    if (stepDelay === 0) {
+    const liveMode = !env.simulateAiPipeline && isS3Configured();
+    const stepDelay = parsed.data.simulateDelayMs ?? (liveMode ? 0 : 900);
+    if (parsed.data.simulateDelayMs === 0) {
       await pipeline.run(user.userId, recipeId, 0);
     } else {
       void pipeline.run(user.userId, recipeId, stepDelay);
     }
 
-    logStructured('INFO', 'Started simulated recipe pipeline', {
+    logStructured('INFO', liveMode ? 'Started live AWS recipe pipeline' : 'Started simulated recipe pipeline', {
       route: 'POST /recipes/:recipeId/process',
       userId: user.userId,
       recipeId,
@@ -475,8 +486,8 @@ export function registerRoutes(app: Express, deps: ApiDependencies): void {
 
     res.status(202).json({
       recipeId,
-      status: stepDelay === 0 ? 'READY' : 'AUDIO_UPLOADED',
-      simulationNotice: 'Demo – Not Actually Transcribed',
+      status: parsed.data.simulateDelayMs === 0 ? 'READY' : 'AUDIO_UPLOADED',
+      simulationNotice: liveMode ? null : 'Demo – Not Actually Transcribed',
     });
   });
 
@@ -648,7 +659,7 @@ export function registerRoutes(app: Express, deps: ApiDependencies): void {
     });
   });
 
-  // Process follow-up clarification (Simulated Demo)
+  // Process follow-up clarification (Live AWS Transcribe + Bedrock when enabled, else Demo)
   app.post('/recipes/:recipeId/clarify', requireAuth, async (req: AuthenticatedRequest, res: Response) => {
     const user = req.authUser!;
     const recipeId = paramStr(req.params.recipeId);
@@ -670,27 +681,48 @@ export function registerRoutes(app: Express, deps: ApiDependencies): void {
       return;
     }
 
-    const demoClarifyText =
-      'Demo – Not Actually Transcribed: Add sugar or jaggery to taste after the milk reduces, on a low flame.';
+    const languageMode = parsed.data.languageMode || existing.languageMode;
+    const useLive = !env.simulateAiPipeline && isS3Configured();
+    const clarifyTranscriptResult = useLive
+      ? await transcription.transcribe({
+          recipeId: `${recipeId}-clarify-${parsed.data.clarificationId}`,
+          audioS3Key: parsed.data.audioS3Key,
+          audioMimeType: existing.audioMimeType,
+          languageMode,
+          titleHint: existing.title,
+          category: existing.category,
+          speakerName: existing.speakerName,
+        })
+      : null;
+
+    const clarifyText = clarifyTranscriptResult
+      ? clarifyTranscriptResult.transcript
+      : 'Demo – Not Actually Transcribed: Add sugar or jaggery to taste after the milk reduces, on a low flame.';
     const now = new Date().toISOString();
 
     const merged = existing.structuredRecipe
-      ? (await extraction.mergeClarification(existing.structuredRecipe, demoClarifyText)).structuredRecipe
+      ? (
+          await extraction.mergeClarification(existing.structuredRecipe, clarifyText, {
+            originalTranscript: existing.rawTranscript || '',
+            languageMode,
+          })
+        ).structuredRecipe
       : null;
 
     const history = [
       ...(existing.clarificationHistory || []),
       {
         clarificationId: parsed.data.clarificationId,
-        transcript: demoClarifyText,
+        transcript: clarifyText,
         addedAt: now,
-        isDemo: true,
+        isDemo: !clarifyTranscriptResult,
       },
     ];
 
+    const label = clarifyTranscriptResult ? '[Follow-up Clarification]' : '[Follow-up Clarification (Demo)]';
     await repo.updateRecipe(user.userId, recipeId, {
       status: 'READY',
-      rawTranscript: `${existing.rawTranscript || ''}\n\n[Follow-up Clarification (Demo)]: ${demoClarifyText}`.trim(),
+      rawTranscript: `${existing.rawTranscript || ''}\n\n${label}: ${clarifyText}`.trim(),
       structuredRecipe: merged,
       clarificationHistory: history,
       updatedAt: now,
@@ -702,7 +734,9 @@ export function registerRoutes(app: Express, deps: ApiDependencies): void {
       recipeId,
       action: 'CLARIFICATION_ADDED',
       title: existing.title || 'Recipe Clarification',
-      detail: 'Recorded follow-up clarification note (Simulated Demo merge).',
+      detail: clarifyTranscriptResult
+        ? 'Transcribed & merged follow-up clarification via Amazon Transcribe + Bedrock.'
+        : 'Recorded follow-up clarification note (Simulated Demo merge).',
       createdAt: now,
     });
 
@@ -710,7 +744,7 @@ export function registerRoutes(app: Express, deps: ApiDependencies): void {
       recipeId,
       clarificationId: parsed.data.clarificationId,
       status: 'READY',
-      isDemo: true,
+      isDemo: !clarifyTranscriptResult,
     });
   });
 }

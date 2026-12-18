@@ -12,11 +12,13 @@ export interface TranscriptionRequest {
 
 export interface TranscriptionResult {
   transcript: string;
-  isDemo: true;
-  notice: 'Demo – Not Actually Transcribed';
+  isDemo: boolean;
+  notice: string;
   providerLabel: string;
   detectedLanguage: LanguageMode;
   sampleKey: string;
+  transcriptS3Key?: string | null;
+  transcribeJobName?: string;
 }
 
 /**

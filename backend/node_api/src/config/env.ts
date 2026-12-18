@@ -30,6 +30,7 @@ export const env = {
   s3Bucket: (process.env.AWS_S3_BUCKET || '').trim(),
   dynamoTable: (process.env.AWS_DYNAMODB_TABLE || '').trim(),
   eventBridgeBusName: (process.env.EVENTBRIDGE_BUS_NAME || '').trim(),
+  bedrockModelId: (process.env.BEDROCK_MODEL_ID || 'amazon.nova-lite-v1:0').trim(),
   simulateAiPipeline: process.env.SIMULATE_AI_PIPELINE !== 'false',
   repoRoot: REPO_ROOT,
 };
@@ -44,4 +45,12 @@ export function isDynamoConfigured(): boolean {
 
 export function isEventBridgeConfigured(): boolean {
   return Boolean(env.eventBridgeBusName);
+}
+
+export function isTranscribeConfigured(): boolean {
+  return Boolean(env.s3Bucket && !env.simulateAiPipeline);
+}
+
+export function isBedrockConfigured(): boolean {
+  return Boolean(!env.simulateAiPipeline);
 }

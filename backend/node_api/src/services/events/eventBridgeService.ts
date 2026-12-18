@@ -1,10 +1,11 @@
 import { EventBridgeClient, PutEventsCommand } from '@aws-sdk/client-eventbridge';
-import { env, isEventBridgeConfigured } from '../../config/env.js';
+import { env } from '../../config/env.js';
 import { logStructured } from '../logger.js';
 
 export type WorkflowEventType =
   | 'RecipeAudioUploaded'
   | 'RecipeDemoTranscriptionCompleted'
+  | 'RecipeTranscriptionCompleted'
   | 'RecipeDemoExtractionCompleted'
   | 'RecipeReady'
   | 'RecipeUpdated';
@@ -17,9 +18,9 @@ export class EventBridgeService {
   private readonly client: EventBridgeClient | null;
   private readonly busName: string;
 
-  constructor() {
-    this.busName = env.eventBridgeBusName;
-    this.client = isEventBridgeConfigured()
+  constructor(busName = env.eventBridgeBusName) {
+    this.busName = busName;
+    this.client = busName
       ? new EventBridgeClient({ region: env.awsRegion })
       : null;
   }
