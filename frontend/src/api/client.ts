@@ -1,20 +1,22 @@
 import type {
+  BackendHealthResponse,
   CreateClarifyUrlResponse,
   CreateUploadUrlRequest,
   CreateUploadUrlResponse,
+  DashboardSummaryResponse,
   LanguageMode,
   ListRecipesResponse,
   RecipeRecord,
   RecipeSummary,
   StartClarifyResponse,
   StartProcessResponse,
+  UpdateRecipeRequest,
 } from '../types/recipe';
 
 const API_BASE_URL =
-  (import.meta.env.VITE_API_BASE_URL as string | undefined)?.replace(/\/$/, '') || '';
-const FAMILY_STORAGE_KEY = 'andaaz_se_family_id';
-const DEFAULT_FAMILY_ID =
-  (import.meta.env.VITE_FAMILY_ID as string | undefined)?.trim() || 'mcpcoders-demo';
+  (import.meta.env.VITE_API_BASE_URL as string | undefined)?.replace(/\/$/, '') ||
+  'http://127.0.0.1:8002';
+const TOKEN_KEY = 'andaaz_se_auth_token';
 
 export function isApiConfigured(): boolean {
   return Boolean(API_BASE_URL);
@@ -24,46 +26,40 @@ export function getApiBaseUrl(): string {
   return API_BASE_URL;
 }
 
-export function getActiveFamilyId(): string {
+function getAuthHeaders(): Record<string, string> {
   try {
-    const saved = localStorage.getItem(FAMILY_STORAGE_KEY)?.trim();
-    return saved || DEFAULT_FAMILY_ID;
+    const token = localStorage.getItem(TOKEN_KEY);
+    return token ? { Authorization: `Bearer ${token}` } : {};
   } catch {
-    return DEFAULT_FAMILY_ID;
-  }
-}
-
-export function setActiveFamilyId(familyId: string): void {
-  const cleaned = familyId.trim() || DEFAULT_FAMILY_ID;
-  try {
-    localStorage.setItem(FAMILY_STORAGE_KEY, cleaned);
-  } catch {
-    // ignore storage failures
+    return {};
   }
 }
 
 async function apiFetch<T>(path: string, init?: RequestInit): Promise<T> {
-  if (!API_BASE_URL) {
+  let response: Response;
+  try {
+    response = await fetch(`${API_BASE_URL}${path}`, {
+      ...init,
+      headers: {
+        'Content-Type': 'application/json',
+        ...getAuthHeaders(),
+        ...(init?.headers ?? {}),
+      },
+    });
+  } catch {
     throw new Error(
-      'VITE_API_BASE_URL is not configured. Deploy the AWS SAM stack (infra/template.yaml) and set VITE_API_BASE_URL in frontend/.env.'
+      `Cannot reach the Andaaz Se backend API (${API_BASE_URL}). Please ensure the backend server is running.`
     );
   }
-
-  const response = await fetch(`${API_BASE_URL}${path}`, {
-    ...init,
-    headers: {
-      'Content-Type': 'application/json',
-      ...(init?.headers ?? {}),
-    },
-  });
 
   if (!response.ok) {
     let message = `API request failed with HTTP ${response.status}`;
     try {
-      const errBody = (await response.json()) as { error?: string };
+      const errBody = (await response.json()) as { error?: string; detail?: string };
       if (errBody.error) message = errBody.error;
+      else if (errBody.detail) message = errBody.detail;
     } catch {
-      // keep HTTP status fallback
+      // keep fallback status message
     }
     throw new Error(message);
   }
@@ -71,8 +67,12 @@ async function apiFetch<T>(path: string, init?: RequestInit): Promise<T> {
   return (await response.json()) as T;
 }
 
-export async function checkApiHealth(): Promise<{ ok: boolean; service: string }> {
-  return apiFetch<{ ok: boolean; service: string }>('/health');
+export async function checkApiHealth(): Promise<BackendHealthResponse> {
+  return apiFetch<BackendHealthResponse>('/health');
+}
+
+export async function getDashboardSummary(): Promise<DashboardSummaryResponse> {
+  return apiFetch<DashboardSummaryResponse>('/dashboard/summary');
 }
 
 export async function createUploadUrl(
@@ -106,14 +106,14 @@ export function uploadAudioToS3(
         onProgress?.(100);
         resolve();
       } else {
-        reject(new Error(`S3 presigned PUT failed with HTTP ${xhr.status}`));
+        reject(new Error(`Audio upload failed with HTTP ${xhr.status}`));
       }
     };
 
     xhr.onerror = () =>
       reject(
         new Error(
-          'Network/CORS error uploading directly to Amazon S3. Verify S3 Bucket CORS allows your origin.'
+          'Network/CORS error uploading audio to storage. Verify CORS configuration.'
         )
       );
     xhr.send(file);
@@ -122,47 +122,62 @@ export function uploadAudioToS3(
 
 export async function startProcessing(
   recipeId: string,
-  familyId: string,
   languageMode: LanguageMode
 ): Promise<StartProcessResponse> {
-  return apiFetch<StartProcessResponse>(`/recipes/${encodeURIComponent(recipeId)}/process`, {
-    method: 'POST',
-    body: JSON.stringify({ familyId, languageMode }),
-  });
+  return apiFetch<StartProcessResponse>(
+    `/recipes/${encodeURIComponent(recipeId)}/process`,
+    {
+      method: 'POST',
+      body: JSON.stringify({ languageMode }),
+    }
+  );
 }
 
-export async function getRecipe(
-  recipeId: string,
-  familyId: string = getActiveFamilyId()
-): Promise<RecipeRecord> {
-  return apiFetch<RecipeRecord>(
-    `/recipes/${encodeURIComponent(recipeId)}?familyId=${encodeURIComponent(familyId)}`
-  );
+export async function getRecipe(recipeId: string): Promise<RecipeRecord> {
+  return apiFetch<RecipeRecord>(`/recipes/${encodeURIComponent(recipeId)}`);
+}
+
+export interface ListRecipesParams {
+  search?: string;
+  category?: string;
+  language?: string;
+  sort?: 'newest' | 'oldest' | 'title';
+  limit?: number;
 }
 
 export async function listRecipes(
-  familyId: string = getActiveFamilyId(),
-  limit: number = 25
+  params: ListRecipesParams = {}
 ): Promise<RecipeSummary[]> {
-  const res = await apiFetch<ListRecipesResponse>(
-    `/recipes?familyId=${encodeURIComponent(familyId)}&limit=${limit}`
-  );
+  const query = new URLSearchParams();
+  if (params.search?.trim()) query.set('search', params.search.trim());
+  if (params.category && params.category !== 'ALL') query.set('category', params.category);
+  if (params.language && params.language !== 'ALL') query.set('language', params.language);
+  if (params.sort) query.set('sort', params.sort);
+  query.set('limit', String(params.limit ?? 50));
+
+  const res = await apiFetch<ListRecipesResponse>(`/recipes?${query.toString()}`);
   return res.items;
 }
 
-export async function deleteRecipe(
+export async function updateRecipe(
   recipeId: string,
-  familyId: string = getActiveFamilyId()
-): Promise<void> {
+  patch: UpdateRecipeRequest
+): Promise<RecipeRecord> {
+  return apiFetch<RecipeRecord>(`/recipes/${encodeURIComponent(recipeId)}`, {
+    method: 'PATCH',
+    body: JSON.stringify(patch),
+  });
+}
+
+export async function deleteRecipe(recipeId: string): Promise<void> {
   await apiFetch<{ deleted: boolean }>(
-    `/recipes/${encodeURIComponent(recipeId)}?familyId=${encodeURIComponent(familyId)}`,
+    `/recipes/${encodeURIComponent(recipeId)}`,
     { method: 'DELETE' }
   );
 }
 
 export async function createClarifyUploadUrl(
   recipeId: string,
-  familyId: string,
   fileName: string,
   contentType: string,
   fileSizeBytes: number
@@ -171,17 +186,15 @@ export async function createClarifyUploadUrl(
     `/recipes/${encodeURIComponent(recipeId)}/clarify-url`,
     {
       method: 'POST',
-      body: JSON.stringify({ familyId, fileName, contentType, fileSizeBytes }),
+      body: JSON.stringify({ fileName, contentType, fileSizeBytes }),
     }
   );
 }
 
 export async function startClarificationProcessing(
   recipeId: string,
-  familyId: string,
   clarificationId: string,
   audioS3Key: string,
-  contentType: string,
   languageMode: LanguageMode
 ): Promise<StartClarifyResponse> {
   return apiFetch<StartClarifyResponse>(
@@ -189,10 +202,8 @@ export async function startClarificationProcessing(
     {
       method: 'POST',
       body: JSON.stringify({
-        familyId,
         clarificationId,
         audioS3Key,
-        contentType,
         languageMode,
       }),
     }
