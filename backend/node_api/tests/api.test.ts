@@ -11,6 +11,7 @@ import { createApp } from '../src/app.js';
 import { auditStructuredRecipeDeterministically } from '../src/services/ai/bedrockExtractionService.js';
 import { SimulatedStrandsExtractionService } from '../src/services/ai/recipeExtractionInterface.js';
 import { SimulatedTranscriptionService } from '../src/services/ai/transcriptionInterface.js';
+import { DynamoRecipeRepository } from '../src/services/db/dynamoRecipeRepo.js';
 import { SqliteRecipeRepository } from '../src/services/db/sqliteRecipeRepo.js';
 import { EventBridgeService } from '../src/services/events/eventBridgeService.js';
 import { LocalAudioStorageService } from '../src/services/storage/localStorage.js';
@@ -271,4 +272,65 @@ test('Bedrock deterministic audit strips fabricated measurements and preserves v
   assert.ok(audited.missingInformation.some((m) => m.includes('Ghee')));
   assert.ok(audited.missingInformation.some((m) => m.includes('Sugar')));
   assert.ok(audited.missingInformation.some((m) => m.includes('Step 1')));
+});
+
+test('DynamoRecipeRepository.updateRecipe skips undefined values in UpdateExpression', async () => {
+  const repo = new DynamoRecipeRepository('TestTable', 'us-east-1');
+  let capturedUpdate: {
+    UpdateExpression?: string;
+    ExpressionAttributeValues?: Record<string, unknown>;
+  } | null = null;
+
+  (repo as unknown as { docClient: { send: (cmd: { input?: unknown }) => Promise<unknown> } }).docClient = {
+    send: async (cmd: { input?: unknown }) => {
+      const input = (cmd.input || {}) as Record<string, unknown>;
+      if ('UpdateExpression' in input) {
+        capturedUpdate = input as {
+          UpdateExpression?: string;
+          ExpressionAttributeValues?: Record<string, unknown>;
+        };
+        return {};
+      }
+      return {
+        Item: {
+          PK: 'USER#1',
+          SK: 'RECIPE#r1',
+          recipeId: 'r1',
+          userId: 1,
+          familyId: 'user-1',
+          status: 'AWAITING_UPLOAD',
+          processingStages: [],
+          title: null,
+          speakerName: 'Paati',
+          category: 'Sweets & Halwa',
+          languageMode: 'en-IN',
+          audioS3Key: 'raw-audio/user-1/r1.webm',
+          audioMimeType: 'audio/webm',
+          storageBackend: 'aws-s3',
+          transcribeJobName: undefined,
+          isDemoTranscription: true,
+          transcriptionNotice: 'Demo',
+          isDemoExtraction: true,
+          extractionNotice: 'Demo',
+          createdAt: '2026-12-18T00:00:00Z',
+          updatedAt: '2026-12-18T00:00:00Z',
+        },
+      };
+    },
+  };
+
+  await repo.updateRecipe(1, 'r1', {
+    status: 'READY',
+    transcribeJobName: undefined,
+  });
+
+  assert.ok(capturedUpdate);
+  const expr = (capturedUpdate as { UpdateExpression: string }).UpdateExpression;
+  const vals = (capturedUpdate as { ExpressionAttributeValues: Record<string, unknown> }).ExpressionAttributeValues;
+  const placeholderMatches = expr.match(/:v\d+/g) || [];
+  assert.ok(placeholderMatches.length > 0);
+  for (const ph of placeholderMatches) {
+    assert.ok(ph in vals, `Placeholder ${ph} missing in ExpressionAttributeValues`);
+    assert.notEqual(vals[ph], undefined);
+  }
 });

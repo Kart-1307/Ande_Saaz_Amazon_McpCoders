@@ -180,6 +180,7 @@ export function ProcessingPage() {
   }
 
   const isReady = record?.status === 'READY';
+  const isLiveAwsAi = record ? record.isDemoTranscription === false : false;
 
   return (
     <div className="relative mx-auto max-w-5xl px-5 py-10 pb-24 lg:px-8">
@@ -192,7 +193,9 @@ export function ProcessingPage() {
           <div>
             <div className="inline-flex items-center gap-2 rounded-full bg-turmeric-soft px-3.5 py-1 text-xs font-bold uppercase tracking-wider text-terracotta-dark">
               <Info className="h-3.5 w-3.5" />
-              Simulated Demo Pipeline · Real Audio &amp; DB Persistence
+              {isLiveAwsAi
+                ? 'Live AWS Pipeline · S3 + Transcribe + Bedrock + DynamoDB'
+                : 'Simulated Demo Pipeline · Real Audio & DB Persistence'}
             </div>
             <h1 className="mt-3 font-serif text-3xl font-bold text-tamarind sm:text-4xl">
               {isReady
@@ -200,7 +203,9 @@ export function ProcessingPage() {
                 : `Preparing ${record?.speakerName ? `${record.speakerName}’s` : 'your'} recipe...`}
             </h1>
             <p className="mt-1.5 text-sm text-tamarind-muted">
-              Audio archival is live; speech-to-text and AI structuring run in clearly labelled Demo mode (no Amazon Transcribe or Bedrock call yet).
+              {isLiveAwsAi
+                ? 'Audio is archived in private Amazon S3, transcribed via Amazon Transcribe, and structured by Amazon Bedrock.'
+                : 'Audio archival is live; speech-to-text and AI structuring run in clearly labelled Demo mode (no Amazon Transcribe or Bedrock call yet).'}
             </p>
           </div>
 

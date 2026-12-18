@@ -88,7 +88,7 @@ export class DynamoRecipeRepository implements RecipeRepository {
     };
 
     const entries = Object.entries(updated).filter(
-      ([k]) => !['PK', 'SK', 'GSI1PK', 'GSI1SK'].includes(k)
+      ([k, v]) => !['PK', 'SK', 'GSI1PK', 'GSI1SK'].includes(k) && v !== undefined
     );
     const exprNames: Record<string, string> = {};
     const exprValues: Record<string, unknown> = {};
