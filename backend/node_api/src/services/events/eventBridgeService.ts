@@ -1,0 +1,53 @@
+import { EventBridgeClient, PutEventsCommand } from '@aws-sdk/client-eventbridge';
+import { env, isEventBridgeConfigured } from '../../config/env.js';
+import { logStructured } from '../logger.js';
+
+export type WorkflowEventType =
+  | 'RecipeAudioUploaded'
+  | 'RecipeDemoTranscriptionCompleted'
+  | 'RecipeDemoExtractionCompleted'
+  | 'RecipeReady'
+  | 'RecipeUpdated';
+
+/**
+ * Publishes workflow lifecycle events to Amazon EventBridge when EVENTBRIDGE_BUS_NAME is configured.
+ * Logs cleanly in local development without failing when EventBridge is not configured.
+ */
+export class EventBridgeService {
+  private readonly client: EventBridgeClient | null;
+  private readonly busName: string;
+
+  constructor() {
+    this.busName = env.eventBridgeBusName;
+    this.client = isEventBridgeConfigured()
+      ? new EventBridgeClient({ region: env.awsRegion })
+      : null;
+  }
+
+  async publish(
+    detailType: WorkflowEventType,
+    detail: Record<string, unknown>
+  ): Promise<{ dispatched: boolean; bus: string | null }> {
+    if (!this.client || !this.busName) {
+      logStructured('INFO', `Workflow event (local trace): ${detailType}`, {
+        recipeId: typeof detail.recipeId === 'string' ? detail.recipeId : null,
+        detailType,
+      });
+      return { dispatched: false, bus: null };
+    }
+
+    await this.client.send(
+      new PutEventsCommand({
+        Entries: [
+          {
+            EventBusName: this.busName,
+            Source: 'andaazse.recipes',
+            DetailType: detailType,
+            Detail: JSON.stringify(detail),
+          },
+        ],
+      })
+    );
+    return { dispatched: true, bus: this.busName };
+  }
+}

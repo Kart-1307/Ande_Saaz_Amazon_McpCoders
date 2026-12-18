@@ -1,22 +1,33 @@
 import { useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import { motion } from 'framer-motion';
-import { AlertCircle, ArrowRight, Globe2, Loader2, ShieldCheck, User } from 'lucide-react';
+import {
+  AlertCircle,
+  ArrowRight,
+  Globe2,
+  Info,
+  Loader2,
+  Mic,
+  ShieldCheck,
+  Tag,
+  UploadCloud,
+  User,
+} from 'lucide-react';
+import { AmbientKitchenBackdrop } from '../components/MotionPrimitives';
 import { AudioRecorderWidget } from '../components/AudioRecorderWidget';
-import { AudioDropzone } from '../components/AudioDropzone';
 import {
   createUploadUrl,
-  getActiveFamilyId,
-  isApiConfigured,
   startProcessing,
   uploadAudioToS3,
 } from '../api/client';
-import type { LanguageMode } from '../types/recipe';
+import {
+  RECIPE_CATEGORIES,
+  type LanguageMode,
+  type RecipeCategory,
+} from '../types/recipe';
 
 export function RecordPage() {
   const navigate = useNavigate();
-  const apiReady = isApiConfigured();
-  const familyId = getActiveFamilyId();
 
   const [audioBlob, setAudioBlob] = useState<Blob | null>(null);
   const [fileName, setFileName] = useState<string | null>(null);
@@ -24,6 +35,7 @@ export function RecordPage() {
 
   const [speakerName, setSpeakerName] = useState<string>('Paati (Grandmother)');
   const [titleHint, setTitleHint] = useState<string>('');
+  const [category, setCategory] = useState<RecipeCategory>('Other Family Classics');
   const [languageMode, setLanguageMode] = useState<LanguageMode>('en-IN');
 
   const [submitting, setSubmitting] = useState(false);
@@ -35,55 +47,45 @@ export function RecordPage() {
     e.preventDefault();
     setError(null);
 
-    if (!apiReady) {
-      setError(
-        'Cannot upload yet: VITE_API_BASE_URL is not configured in frontend/.env. Deploy infra/template.yaml first.'
-      );
-      return;
-    }
     if (!audioBlob || !fileName) {
-      setError('Please record a recipe or upload an audio file before continuing.');
+      setError('Please record your recipe using the microphone before saving.');
       return;
     }
     if (!speakerName.trim()) {
-      setError('Please enter who is sharing this recipe (e.g., Paati, Nani, Amma).');
+      setError('Please enter the speaker’s name (e.g., Paati, Nani, Amma).');
       return;
     }
 
     try {
       setSubmitting(true);
       setUploadProgress(0);
-      setUploadStage('Requesting secure S3 presigned upload URL...');
+      setUploadStage('Requesting secure pre-signed upload URL...');
 
-      const {
-        recipeId,
-        uploadUrl,
-        contentType: signedContentType,
-      } = await createUploadUrl({
-        familyId,
+      const { recipeId, uploadUrl, contentType } = await createUploadUrl({
         fileName,
         contentType: mimeType || 'audio/webm',
         fileSizeBytes: audioBlob.size,
         speakerName: speakerName.trim(),
         titleHint: titleHint.trim() || undefined,
+        category,
         languageMode,
       });
 
-      setUploadStage('Uploading voice recording directly to private Amazon S3...');
+      setUploadStage('Saving original voice recording to private audio storage...');
       await uploadAudioToS3(
         uploadUrl,
         audioBlob,
-        signedContentType || mimeType || 'audio/webm',
+        contentType || mimeType || 'audio/webm',
         (pct) => setUploadProgress(pct)
       );
 
-      setUploadStage('Starting Amazon Transcribe job...');
-      await startProcessing(recipeId, familyId, languageMode);
+      setUploadStage('Initializing processing pipeline...');
+      await startProcessing(recipeId, languageMode);
 
       navigate(`/processing/${encodeURIComponent(recipeId)}`);
     } catch (err) {
       setError(
-        err instanceof Error ? err.message : 'Something went wrong while uploading your audio.'
+        err instanceof Error ? err.message : 'Something went wrong while saving your recording.'
       );
       setSubmitting(false);
       setUploadStage(null);
@@ -91,28 +93,44 @@ export function RecordPage() {
   };
 
   return (
-    <div className="mx-auto max-w-5xl px-4 py-10 sm:px-6">
+    <div className="relative mx-auto max-w-4xl px-5 py-8 pb-24 lg:px-8">
+      <AmbientKitchenBackdrop variant="studio" />
       <motion.div
         initial={{ opacity: 0, y: 12 }}
         animate={{ opacity: 1, y: 0 }}
-        className="mb-8 flex flex-wrap items-end justify-between gap-4"
+        className="mb-6 flex flex-wrap items-end justify-between gap-4"
       >
         <div>
-          <span className="inline-flex items-center gap-1.5 rounded-full bg-terracotta/10 px-3 py-1 text-xs font-bold uppercase tracking-wider text-terracotta">
-            <ShieldCheck className="h-3.5 w-3.5" />
-            Private S3 + Strands Anti-Hallucination Pipeline
+          <span className="inline-flex items-center gap-1.5 rounded-full bg-terracotta/10 px-3.5 py-1 text-xs font-bold uppercase tracking-wider text-terracotta">
+            <Mic className="h-3.5 w-3.5" />
+            Voice Capture Studio
           </span>
           <h1 className="mt-2 font-serif text-3xl font-bold text-tamarind sm:text-4xl">
-            Capture a Family Recipe
+            Record a Family Recipe
           </h1>
-          <p className="mt-1.5 text-sm text-tamarind-muted sm:text-base">
-            Speak live into the audio mandala or drop an existing family recording.
+          <p className="mt-1 text-sm text-tamarind-muted">
+            Capture an elder&apos;s story and exact spoken measurements—pause, resume, preview, and save.
           </p>
         </div>
+
+        <Link
+          to="/upload"
+          className="inline-flex items-center gap-2 rounded-full border border-clay bg-white px-4 py-2.5 text-xs font-bold text-tamarind transition hover:border-terracotta/40"
+        >
+          <UploadCloud className="h-4 w-4 text-cardamom" />
+          Have a file instead? Upload Audio
+        </Link>
       </motion.div>
 
+      <div className="mb-6 flex items-start gap-3 rounded-2xl border border-turmeric/40 bg-turmeric-soft/70 p-4 text-xs leading-relaxed text-tamarind">
+        <Info className="mt-0.5 h-4 w-4 shrink-0 text-terracotta" />
+        <div>
+          <strong>Real Audio Storage + Simulated AI Demo:</strong> Your voice recording is genuinely saved in private storage and linked to your account. After saving, transcription &amp; recipe structuring run as a clearly labelled <strong>Demo simulation</strong> (Amazon Transcribe &amp; Bedrock integration pending).
+        </div>
+      </div>
+
       <form onSubmit={handleSubmit} className="space-y-6">
-        <div className="grid gap-6 md:grid-cols-2">
+        <div data-tour="record-studio">
           <AudioRecorderWidget
             disabled={submitting}
             onAudioCaptured={(blob, name, mime) => {
@@ -122,39 +140,30 @@ export function RecordPage() {
               setError(null);
             }}
           />
-
-          <AudioDropzone
-            disabled={submitting}
-            selectedFileName={fileName}
-            onFileSelected={(file) => {
-              setAudioBlob(file);
-              setFileName(file.name);
-              setMimeType(file.type || 'audio/mpeg');
-              setError(null);
-            }}
-            onClearFile={() => {
-              setAudioBlob(null);
-              setFileName(null);
-            }}
-          />
         </div>
 
-        {/* Context Form */}
+        {/* Recipe Metadata Card */}
         <motion.div
           initial={{ opacity: 0, y: 12 }}
           animate={{ opacity: 1, y: 0 }}
-          transition={{ delay: 0.1 }}
-          className="rounded-3xl border border-clay/90 bg-white/90 p-6 shadow-warm backdrop-blur"
+          transition={{ delay: 0.08 }}
+          className="rounded-[28px] border border-clay bg-[#FFFDF8] p-6 shadow-warm"
         >
-          <h2 className="font-serif text-xl font-bold text-tamarind">
-            Recipe Context &amp; Language
-          </h2>
+          <div className="flex items-center justify-between gap-2">
+            <h2 className="font-serif text-xl font-bold text-tamarind">
+              Recipe Context &amp; Attribution
+            </h2>
+            <span className="inline-flex items-center gap-1 text-xs font-semibold text-cardamom">
+              <ShieldCheck className="h-3.5 w-3.5" />
+              Preserves vague phrasing verbatim
+            </span>
+          </div>
 
-          <div className="mt-4 grid gap-4 sm:grid-cols-3">
+          <div className="mt-5 grid gap-4 sm:grid-cols-2">
             <div>
-              <label className="mb-1.5 flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wide text-tamarind-muted">
+              <label className="mb-1.5 flex items-center gap-1.5 text-xs font-bold uppercase tracking-wide text-tamarind-muted">
                 <User className="h-3.5 w-3.5 text-terracotta" />
-                Speaker Name *
+                Original Speaker Name *
               </label>
               <input
                 type="text"
@@ -163,46 +172,68 @@ export function RecordPage() {
                 value={speakerName}
                 onChange={(e) => setSpeakerName(e.target.value)}
                 placeholder="e.g. Paati, Nani, Amma"
-                className="w-full rounded-xl border border-clay bg-parchment/60 px-3.5 py-2.5 text-sm text-tamarind focus:border-terracotta focus:outline-none"
+                className="w-full rounded-2xl border border-clay bg-parchment/50 px-4 py-3 text-sm text-tamarind outline-none transition focus:border-terracotta focus:bg-white"
               />
             </div>
 
             <div>
-              <label className="mb-1.5 block text-xs font-semibold uppercase tracking-wide text-tamarind-muted">
-                Dish Title (Optional)
+              <label className="mb-1.5 block text-xs font-bold uppercase tracking-wide text-tamarind-muted">
+                Recipe Title (Optional)
               </label>
               <input
                 type="text"
                 disabled={submitting}
                 value={titleHint}
                 onChange={(e) => setTitleHint(e.target.value)}
-                placeholder="Leave blank to infer from audio"
-                className="w-full rounded-xl border border-clay bg-parchment/60 px-3.5 py-2.5 text-sm text-tamarind focus:border-terracotta focus:outline-none"
+                placeholder="e.g. Paati's Filter Coffee or Carrot Halwa"
+                className="w-full rounded-2xl border border-clay bg-parchment/50 px-4 py-3 text-sm text-tamarind outline-none transition focus:border-terracotta focus:bg-white"
               />
             </div>
 
             <div>
-              <label className="mb-1.5 flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wide text-tamarind-muted">
+              <label className="mb-1.5 flex items-center gap-1.5 text-xs font-bold uppercase tracking-wide text-tamarind-muted">
+                <Tag className="h-3.5 w-3.5 text-turmeric" />
+                Category
+              </label>
+              <select
+                disabled={submitting}
+                value={category}
+                onChange={(e) => setCategory(e.target.value as RecipeCategory)}
+                className="w-full rounded-2xl border border-clay bg-parchment/50 px-4 py-3 text-sm text-tamarind outline-none transition focus:border-terracotta focus:bg-white"
+              >
+                {RECIPE_CATEGORIES.map((cat) => (
+                  <option key={cat} value={cat}>
+                    {cat}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div>
+              <label className="mb-1.5 flex items-center gap-1.5 text-xs font-bold uppercase tracking-wide text-tamarind-muted">
                 <Globe2 className="h-3.5 w-3.5 text-cardamom" />
-                Speech Language
+                Spoken Language
               </label>
               <select
                 disabled={submitting}
                 value={languageMode}
                 onChange={(e) => setLanguageMode(e.target.value as LanguageMode)}
-                className="w-full rounded-xl border border-clay bg-parchment/60 px-3.5 py-2.5 text-sm text-tamarind focus:border-terracotta focus:outline-none"
+                className="w-full rounded-2xl border border-clay bg-parchment/50 px-4 py-3 text-sm text-tamarind outline-none transition focus:border-terracotta focus:bg-white"
               >
-                <option value="en-IN">Indian English (en-IN · Recommended)</option>
-                <option value="ta-IN">Tamil (ta-IN · Dual Script)</option>
-                <option value="hi-IN">Hindi (hi-IN · Dual Script)</option>
-                <option value="auto">Auto Multi-Language (en-IN / ta-IN / hi-IN)</option>
+                <option value="en-IN">Indian English (en-IN)</option>
+                <option value="ta-IN">Tamil + English (ta-IN)</option>
+                <option value="hi-IN">Hindi + English (hi-IN)</option>
+                <option value="auto">Auto Multi-Language</option>
               </select>
             </div>
           </div>
         </motion.div>
 
         {error && (
-          <div className="flex items-start gap-2.5 rounded-2xl border border-terracotta/40 bg-terracotta/10 p-4 text-sm text-terracotta-dark">
+          <div
+            role="alert"
+            className="flex items-start gap-2.5 rounded-2xl border border-terracotta/40 bg-terracotta/10 p-4 text-sm text-terracotta-dark"
+          >
             <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
             <span>{error}</span>
           </div>
@@ -225,7 +256,6 @@ export function RecordPage() {
               <motion.div
                 initial={{ width: 0 }}
                 animate={{ width: `${uploadProgress}%` }}
-                transition={{ ease: 'easeOut', duration: 0.25 }}
                 className="h-full rounded-full bg-gradient-to-r from-terracotta to-turmeric"
               />
             </div>
@@ -238,16 +268,16 @@ export function RecordPage() {
             whileTap={{ scale: audioBlob && !submitting ? 0.98 : 1 }}
             type="submit"
             disabled={submitting || !audioBlob}
-            className="inline-flex items-center gap-2 rounded-full bg-gradient-to-r from-terracotta to-terracotta-dark px-8 py-4 text-sm font-semibold text-white shadow-lg shadow-terracotta/25 transition disabled:cursor-not-allowed disabled:opacity-50"
+            className="inline-flex items-center gap-2 rounded-full bg-gradient-to-r from-terracotta to-terracotta-dark px-8 py-4 text-sm font-bold text-white shadow-lg shadow-terracotta/25 transition disabled:cursor-not-allowed disabled:opacity-50"
           >
             {submitting ? (
               <>
                 <Loader2 className="h-4 w-4 animate-spin" />
-                Uploading &amp; Launching Pipeline...
+                Saving Recording...
               </>
             ) : (
               <>
-                Preserve Voice &amp; Extract Recipe
+                Save Recording &amp; Continue
                 <ArrowRight className="h-4 w-4" />
               </>
             )}

@@ -93,6 +93,46 @@ andaaz-se/
 - **AWS CLI v2**, **AWS SAM CLI**, and **Docker Desktop**
 - **Node.js 20+** and **Python 3.12+**
 
+### Run the Full Application Locally (3 Terminals)
+
+1. **Authentication API (FastAPI + SQLite + JWT on `:8001`)**
+```powershell
+python -m pip install -r backend/auth_api/requirements.txt
+$env:AUTH_JWT_SECRET = "change-this-local-development-secret"
+python -m uvicorn backend.auth_api.app:app --host 127.0.0.1 --port 8001
+```
+
+2. **Core Recipe & AWS SDK v3 Backend (`backend/node_api` on `:8002`)**
+```powershell
+cd backend/node_api
+npm install
+Copy-Item .env.example .env
+# Optional: set AWS_S3_BUCKET, AWS_DYNAMODB_TABLE, EVENTBRIDGE_BUS_NAME, AWS_REGION in .env
+npm run dev
+```
+
+3. **Frontend (`frontend` on `:5173`)**
+```powershell
+cd frontend
+npm install
+Copy-Item .env.example .env
+npm run dev
+```
+Open `http://localhost:5173/signup` to create an account, or `http://localhost:5173/login` to sign in.
+
+### Working vs Simulated Features
+
+- **Working (Real Implementation)**:
+  - Signup, Login, JWT session persistence, Profile editing (`PATCH /auth/me`), Logout.
+  - Microphone recording (start/pause/resume/stop, 60fps waveform, preview & playback).
+  - Audio file upload (validation, format/size/duration display, audio preview, XHR progress bar).
+  - Private audio archival via pre-signed `PUT` & `GET` URLs (**Amazon S3** via AWS SDK v3 when `AWS_S3_BUCKET` is set, or signed local private vault fallback).
+  - User-scoped recipe CRUD (`GET`, `POST`, `PATCH`, `DELETE`), search, category/language filters, date sorting, Dashboard stats, and Activity feed (**Amazon DynamoDB** via AWS SDK v3 when `AWS_DYNAMODB_TABLE` is set, or SQLite fallback).
+- **Simulated (Modular Demo Ready for Future AWS AI)**:
+  - Speech-to-Text (`SimulatedTranscriptionService`): clearly marked **`Demo – Not Actually Transcribed`**; does not invoke Amazon Transcribe yet.
+  - AI Recipe Extraction (`SimulatedStrandsExtractionService`): clearly marked **`Demo – Simulated AI Extraction`**; preserves vague expressions (*"konjam"*, *"oru kai alavu"*, *"as needed"*) and flags missing details.
+  - Auth provider: local SQLite + JWT (Amazon Cognito is not configured).
+
 ### 1. Deploy the AWS Backend Stack
 ```powershell
 .\infra\deploy.ps1 `
