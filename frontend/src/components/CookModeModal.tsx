@@ -205,6 +205,13 @@ export function CookModeModal({
                       Spoken timing: {currentStep.explicitTiming}
                     </span>
                   )}
+
+                  {!currentStep.explicitTiming && currentStep.beginnerTimingHint && (
+                    <span className="inline-flex items-center gap-1.5 rounded-full border border-turmeric/40 bg-turmeric/15 px-4 py-1.5 text-sm font-medium text-turmeric">
+                      <Clock className="h-4 w-4" />
+                      Beginner guide timing: {currentStep.beginnerTimingHint}
+                    </span>
+                  )}
                 </div>
               </motion.div>
             </AnimatePresence>

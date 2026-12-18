@@ -180,7 +180,10 @@ export function ProcessingPage() {
   }
 
   const isReady = record?.status === 'READY';
-  const isLiveAwsAi = record ? record.isDemoTranscription === false : false;
+  const isLivePipeline = record ? record.isDemoTranscription === false : false;
+  const isGeminiAi = Boolean(
+    isLivePipeline && record?.transcriptionNotice?.toLowerCase().includes('gemini')
+  );
 
   return (
     <div className="relative mx-auto max-w-5xl px-5 py-10 pb-24 lg:px-8">
@@ -193,7 +196,9 @@ export function ProcessingPage() {
           <div>
             <div className="inline-flex items-center gap-2 rounded-full bg-turmeric-soft px-3.5 py-1 text-xs font-bold uppercase tracking-wider text-terracotta-dark">
               <Info className="h-3.5 w-3.5" />
-              {isLiveAwsAi
+              {isGeminiAi
+                ? 'Live Pipeline · AWS S3 + Gemini Audio AI + DynamoDB'
+                : isLivePipeline
                 ? 'Live AWS Pipeline · S3 + Transcribe + Bedrock + DynamoDB'
                 : 'Simulated Demo Pipeline · Real Audio & DB Persistence'}
             </div>
@@ -203,9 +208,11 @@ export function ProcessingPage() {
                 : `Preparing ${record?.speakerName ? `${record.speakerName}’s` : 'your'} recipe...`}
             </h1>
             <p className="mt-1.5 text-sm text-tamarind-muted">
-              {isLiveAwsAi
+              {isGeminiAi
+                ? 'Audio is archived in private Amazon S3, transcribed & structured by Google Gemini 2-pass audit, and persisted in DynamoDB.'
+                : isLivePipeline
                 ? 'Audio is archived in private Amazon S3, transcribed via Amazon Transcribe, and structured by Amazon Bedrock.'
-                : 'Audio archival is live; speech-to-text and AI structuring run in clearly labelled Demo mode (no Amazon Transcribe or Bedrock call yet).'}
+                : 'Audio archival is live; speech-to-text and AI structuring run in clearly labelled Demo mode (no live AI call yet).'}
             </p>
           </div>
 
@@ -239,13 +246,12 @@ export function ProcessingPage() {
                 initial={{ opacity: 0, y: 12 }}
                 animate={{ opacity: 1, y: 0 }}
                 transition={{ delay: idx * 0.06 }}
-                className={`relative flex flex-col justify-between rounded-2xl border p-4 transition-all ${
-                  done
-                    ? 'border-cardamom/40 bg-cardamom-soft/65'
-                    : active
+                className={`relative flex flex-col justify-between rounded-2xl border p-4 transition-all ${done
+                  ? 'border-cardamom/40 bg-cardamom-soft/65'
+                  : active
                     ? 'border-terracotta bg-turmeric-soft/75 shadow-md shadow-terracotta/10'
                     : 'border-clay bg-parchment/45 opacity-70'
-                }`}
+                  }`}
               >
                 {active && (
                   <span className="absolute -right-1.5 -top-1.5 flex h-4 w-4">
@@ -257,13 +263,12 @@ export function ProcessingPage() {
                 <div>
                   <div className="flex items-center justify-between">
                     <span
-                      className={`flex h-10 w-10 items-center justify-center rounded-xl ${
-                        done
-                          ? 'bg-cardamom text-white'
-                          : active
+                      className={`flex h-10 w-10 items-center justify-center rounded-xl ${done
+                        ? 'bg-cardamom text-white'
+                        : active
                           ? 'bg-terracotta text-white'
                           : 'border border-clay bg-white text-tamarind-muted'
-                      }`}
+                        }`}
                     >
                       {done ? (
                         <CheckCircle2 className="h-5 w-5" />
@@ -286,11 +291,10 @@ export function ProcessingPage() {
 
                 <div className="mt-3 border-t border-clay/60 pt-2">
                   <span
-                    className={`inline-block rounded-full px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider ${
-                      stage.executionMode === 'real'
-                        ? 'bg-cardamom/15 text-cardamom'
-                        : 'bg-turmeric/25 text-terracotta-dark'
-                    }`}
+                    className={`inline-block rounded-full px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider ${stage.executionMode === 'real'
+                      ? 'bg-cardamom/15 text-cardamom'
+                      : 'bg-turmeric/25 text-terracotta-dark'
+                      }`}
                   >
                     {stage.executionMode === 'real' ? 'Live Storage / DB' : 'Simulated Demo'}
                   </span>

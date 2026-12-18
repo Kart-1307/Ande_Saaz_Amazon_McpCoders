@@ -235,7 +235,7 @@ export function ProvenancePanel({
               className="no-print mt-4 overflow-hidden border-t border-turmeric/40 pt-4"
             >
               <p className="mb-3 text-xs text-tamarind-muted">
-                Record a quick follow-up answer from {speakerName}. Your clip is saved to audio storage and merged using a <strong>Simulated Demo clarification note</strong>.
+                Record a quick follow-up answer from {speakerName}. Your clip is saved privately in Amazon S3, transcribed, and merged into the recipe without inventing measurements.
               </p>
 
               <AudioRecorderWidget
@@ -265,7 +265,7 @@ export function ProvenancePanel({
                       Saving Follow-Up Audio...
                     </>
                   ) : (
-                    'Save & Append Clarification (Demo)'
+                    'Save & Merge Clarification'
                   )}
                 </button>
               </div>

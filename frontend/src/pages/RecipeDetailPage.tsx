@@ -24,7 +24,7 @@ import {
   X,
 } from 'lucide-react';
 import { deleteRecipe, getRecipe, updateRecipe } from '../api/client';
-import { getCategoryMeta } from '../components/CategoryVisual';
+import { getRecipeVisual } from '../components/CategoryVisual';
 import { CookModeModal } from '../components/CookModeModal';
 import { AmbientKitchenBackdrop } from '../components/MotionPrimitives';
 import { ProvenancePanel } from '../components/ProvenancePanel';
@@ -79,6 +79,7 @@ export function RecipeDetailPage() {
   const [sharedCopied, setSharedCopied] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [cookModeOpen, setCookModeOpen] = useState(false);
+  const [showBeginnerGuide, setShowBeginnerGuide] = useState(true);
 
   // Edit mode state
   const [editing, setEditing] = useState(false);
@@ -118,10 +119,10 @@ export function RecipeDetailPage() {
           summary:
             'Sample walkthrough recipe demonstrating how Andaaz Se preserves qualitative measurements verbatim.',
           ingredients: [
-            { name: 'Filter coffee powder', spokenQuantity: 'konjam', isVague: true, provenance: 'explicit' },
-            { name: 'Boiling hot water', spokenQuantity: 'not specified', isVague: true, provenance: 'explicit' },
-            { name: 'Boiled milk', spokenQuantity: 'not specified', isVague: true, provenance: 'explicit' },
-            { name: 'Sugar', spokenQuantity: 'as needed', isVague: true, provenance: 'explicit' },
+            { name: 'Filter coffee powder', spokenQuantity: 'konjam', beginnerEstimate: '~2 tbsp', isVague: true, provenance: 'explicit' },
+            { name: 'Boiling hot water', spokenQuantity: 'not specified', beginnerEstimate: '~½ cup (120 ml)', isVague: true, provenance: 'explicit' },
+            { name: 'Boiled milk', spokenQuantity: 'not specified', beginnerEstimate: '~¾ cup warm milk', isVague: true, provenance: 'explicit' },
+            { name: 'Sugar', spokenQuantity: 'as needed', beginnerEstimate: '~1½ tsp to start', isVague: true, provenance: 'explicit' },
           ],
           steps: [
             {
@@ -284,7 +285,7 @@ export function RecipeDetailPage() {
   }
 
   const dishTitle = record.title || structured?.dishName || 'Untitled Family Recipe';
-  const catMeta = getCategoryMeta(record.category);
+  const catMeta = getRecipeVisual(record.category, dishTitle, structured?.ingredients);
 
   return (
     <div className="relative mx-auto max-w-4xl space-y-6 px-5 py-8 pb-24 lg:px-8">
@@ -474,7 +475,7 @@ export function RecipeDetailPage() {
                 onClick={() =>
                   setEditIngredients((prev) => [
                     ...prev,
-                    { name: '', spokenQuantity: 'konjam', isVague: true, provenance: 'explicit' },
+                    { name: '', spokenQuantity: 'konjam', beginnerEstimate: '', isVague: true, provenance: 'explicit' },
                   ])
                 }
                 className="inline-flex items-center gap-1 text-xs font-bold text-terracotta"
@@ -484,7 +485,7 @@ export function RecipeDetailPage() {
             </div>
             <div className="space-y-2">
               {editIngredients.map((ing, idx) => (
-                <div key={idx} className="grid gap-2 sm:grid-cols-[1fr_1fr_auto_auto]">
+                <div key={idx} className="grid gap-2 sm:grid-cols-[1fr_1fr_1fr_auto_auto]">
                   <input
                     placeholder="Ingredient name"
                     value={ing.name}
@@ -496,11 +497,21 @@ export function RecipeDetailPage() {
                     className="rounded-xl border border-clay bg-white px-3 py-2 text-sm"
                   />
                   <input
-                    placeholder="Spoken quantity (e.g. konjam, as needed)"
+                    placeholder="Spoken quantity (e.g. konjam, not specified)"
                     value={ing.spokenQuantity}
                     onChange={(e) => {
                       const next = [...editIngredients];
                       next[idx] = { ...ing, spokenQuantity: e.target.value };
+                      setEditIngredients(next);
+                    }}
+                    className="rounded-xl border border-clay bg-white px-3 py-2 text-sm"
+                  />
+                  <input
+                    placeholder="Beginner guide (e.g. ~1 tsp)"
+                    value={ing.beginnerEstimate ?? ''}
+                    onChange={(e) => {
+                      const next = [...editIngredients];
+                      next[idx] = { ...ing, beginnerEstimate: e.target.value || null };
                       setEditIngredients(next);
                     }}
                     className="rounded-xl border border-clay bg-white px-3 py-2 text-sm"
@@ -674,18 +685,42 @@ export function RecipeDetailPage() {
                 animate={{ opacity: 1, y: 0 }}
                 className="rounded-[28px] border border-clay bg-[#FFFDF8] p-6 shadow-warm"
               >
-                <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex flex-wrap items-center justify-between gap-3">
                   <div>
                     <span className="text-[11px] font-bold uppercase tracking-[0.16em] text-terracotta">
-                      Preserved Verbatim
+                      Preserved Verbatim + Beginner Guide
                     </span>
                     <h2 className="mt-0.5 font-serif text-2xl font-bold text-tamarind">
                       Ingredients &amp; Andaaz Measurements
                     </h2>
                   </div>
-                  <span className="no-print text-xs text-tamarind-muted">
-                    Hover any card to spotlight in transcript
-                  </span>
+                  <div className="no-print flex flex-wrap items-center gap-2">
+                    <div className="inline-flex rounded-full border border-clay bg-parchment p-0.5 text-[11px] font-bold">
+                      <button
+                        type="button"
+                        onClick={() => setShowBeginnerGuide(true)}
+                        className={`inline-flex items-center gap-1 rounded-full px-3 py-1 transition ${
+                          showBeginnerGuide
+                            ? 'bg-cardamom text-white shadow-sm'
+                            : 'text-tamarind-muted hover:text-tamarind'
+                        }`}
+                      >
+                        <Sparkles className="h-3 w-3" />
+                        Beginner Guide + Spoken
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setShowBeginnerGuide(false)}
+                        className={`rounded-full px-3 py-1 transition ${
+                          !showBeginnerGuide
+                            ? 'bg-tamarind text-white shadow-sm'
+                            : 'text-tamarind-muted hover:text-tamarind'
+                        }`}
+                      >
+                        Spoken Only
+                      </button>
+                    </div>
+                  </div>
                 </div>
 
                 <div className="mt-4 grid gap-3 sm:grid-cols-2">
@@ -700,11 +735,19 @@ export function RecipeDetailPage() {
                         setShowTranscript(true);
                         setActiveHighlight(ing.name);
                       }}
-                      className="flex items-center justify-between gap-3 rounded-2xl border border-clay bg-parchment/60 px-4 py-3.5 text-left transition hover:border-turmeric"
+                      className="flex items-start justify-between gap-3 rounded-2xl border border-clay bg-parchment/60 px-4 py-3.5 text-left transition hover:border-turmeric"
                     >
-                      <span className="font-semibold text-tamarind">{ing.name}</span>
+                      <div className="space-y-1">
+                        <span className="block font-semibold text-tamarind">{ing.name}</span>
+                        {showBeginnerGuide && ing.beginnerEstimate && (
+                          <span className="inline-flex items-center gap-1 rounded-full border border-cardamom/25 bg-cardamom-soft/75 px-2.5 py-0.5 text-[11px] font-semibold text-cardamom">
+                            <Sparkles className="h-3 w-3" />
+                            Beginner Guide: {ing.beginnerEstimate}
+                          </span>
+                        )}
+                      </div>
                       <span
-                        className={`rounded-full px-3 py-1 text-xs font-bold ${
+                        className={`shrink-0 rounded-full px-3 py-1 text-xs font-bold ${
                           ing.isVague
                             ? 'border border-turmeric/50 bg-turmeric-soft italic text-terracotta-dark'
                             : 'border border-cardamom/30 bg-cardamom-soft text-cardamom'
@@ -760,6 +803,13 @@ export function RecipeDetailPage() {
                             <span className="inline-flex items-center gap-1 rounded-full border border-clay bg-white px-3 py-1 text-xs font-medium text-tamarind-muted">
                               <Clock className="h-3 w-3 text-terracotta" />
                               {step.explicitTiming}
+                            </span>
+                          )}
+
+                          {showBeginnerGuide && !step.explicitTiming && step.beginnerTimingHint && (
+                            <span className="inline-flex items-center gap-1 rounded-full border border-turmeric/40 bg-turmeric-soft/75 px-3 py-1 text-xs font-medium text-terracotta-dark">
+                              <Sparkles className="h-3 w-3" />
+                              Guide timing: {step.beginnerTimingHint}
                             </span>
                           )}
                         </div>

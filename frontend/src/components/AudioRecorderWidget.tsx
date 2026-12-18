@@ -469,9 +469,8 @@ export function AudioRecorderWidget({ onAudioCaptured, disabled }: AudioRecorder
                 }}
                 transition={{ duration: 0.08 }}
                 style={{ originY: 0.5 }}
-                className={`h-8 w-1.5 rounded-full ${
-                  idx % 3 === 0 ? 'bg-terracotta' : idx % 2 === 0 ? 'bg-turmeric' : 'bg-cardamom'
-                }`}
+                className={`h-8 w-1.5 rounded-full ${idx % 3 === 0 ? 'bg-terracotta' : idx % 2 === 0 ? 'bg-turmeric' : 'bg-cardamom'
+                  }`}
               />
             ))}
           </div>
@@ -568,10 +567,10 @@ export function AudioRecorderWidget({ onAudioCaptured, disabled }: AudioRecorder
                     transition={
                       isPlayingPreview
                         ? {
-                            repeat: Infinity,
-                            duration: 0.55 + (idx % 4) * 0.12,
-                            ease: 'easeInOut',
-                          }
+                          repeat: Infinity,
+                          duration: 0.55 + (idx % 4) * 0.12,
+                          ease: 'easeInOut',
+                        }
                         : { duration: 0.2 }
                     }
                     style={{ originY: 1 }}

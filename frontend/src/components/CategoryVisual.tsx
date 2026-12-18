@@ -1,19 +1,20 @@
-import type { RecipeCategory } from '../types/recipe';
+import type { Ingredient, RecipeCategory } from '../types/recipe';
 
-export const CATEGORY_META: Record<
-  RecipeCategory,
-  { badgeClass: string; image: string; accent: string }
-> = {
+export interface RecipeVisualMeta {
+  badgeClass: string;
+  image: string;
+  accent: string;
+}
+
+export const CATEGORY_META: Record<RecipeCategory, RecipeVisualMeta> = {
   'Curries & Gravies': {
     badgeClass: 'bg-terracotta/10 text-terracotta-dark border-terracotta/25',
-    image:
-      'https://images.unsplash.com/photo-1585937421612-70a008356fbe?auto=format&fit=crop&w=900&q=80',
+    image: '/dishes/tomato-rasam.jpg',
     accent: 'from-terracotta/20 to-turmeric/15',
   },
   'Sweets & Halwa': {
     badgeClass: 'bg-turmeric-soft text-tamarind border-turmeric/40',
-    image:
-      'https://images.unsplash.com/photo-1601050690597-df0568f70950?auto=format&fit=crop&w=900&q=80',
+    image: '/dishes/carrot-halwa.jpg',
     accent: 'from-turmeric/25 to-terracotta/10',
   },
   'Dal & Lentils': {
@@ -24,8 +25,7 @@ export const CATEGORY_META: Record<
   },
   'Breakfast & Snacks': {
     badgeClass: 'bg-cardamom-soft text-cardamom border-cardamom/30',
-    image:
-      'https://images.unsplash.com/photo-1630383249896-424e482df921?auto=format&fit=crop&w=900&q=80',
+    image: '/dishes/dosa-tiffin.jpg',
     accent: 'from-cardamom/20 to-turmeric/15',
   },
   'Beverages & Filter Coffee': {
@@ -42,8 +42,7 @@ export const CATEGORY_META: Record<
   },
   'Rice & Biryani': {
     badgeClass: 'bg-turmeric-soft text-tamarind border-turmeric/35',
-    image:
-      'https://images.unsplash.com/photo-1563379091339-03b21ab4a4f8?auto=format&fit=crop&w=900&q=80',
+    image: '/dishes/biryani-rice.jpg',
     accent: 'from-turmeric/20 to-terracotta/20',
   },
   'Other Family Classics': {
@@ -54,9 +53,93 @@ export const CATEGORY_META: Record<
   },
 };
 
-export function getCategoryMeta(category?: RecipeCategory | string) {
+const DISH_IMAGE_RULES: Array<{ pattern: RegExp; image: string }> = [
+  {
+    pattern:
+      /\b(meen|vanjaram|fish|seer|pomfret|prawn|shrimp|crab|nandu|nethili|seafood|karuvadu|salmon)\b/i,
+    image: '/dishes/meen-fry.jpg',
+  },
+  {
+    pattern:
+      /\b(halwa|gajar|carrot|kesari|payasam|kheer|laddu|ladoo|barfi|mysore pak|gulab|sweet)\b/i,
+    image: '/dishes/carrot-halwa.jpg',
+  },
+  {
+    pattern: /\b(noodle|noodles|hakka|chowmein|maggi|pasta|ramen|semiya|vermicelli)\b/i,
+    image: '/dishes/masala-noodles.jpg',
+  },
+  {
+    pattern: /\b(rasam|sambar|kuzhambu|kulambu|thakkali|tomato soup|tamarind|puli|kurma|gravy)\b/i,
+    image: '/dishes/tomato-rasam.jpg',
+  },
+  {
+    pattern: /\b(dosa|dosai|idli|vada|vadai|pongal|upma|poha|uthappam|appam|poori|paratha)\b/i,
+    image: '/dishes/dosa-tiffin.jpg',
+  },
+  {
+    pattern: /\b(biryani|biriyani|pulao|pulav|fried rice|lemon rice|curd rice|tamarind rice)\b/i,
+    image: '/dishes/biryani-rice.jpg',
+  },
+  {
+    pattern: /\b(coffee|kaapi|filter coffee|decoction|chai|tea|masala chai|buttermilk|lassi)\b/i,
+    image:
+      'https://images.unsplash.com/photo-1514432324607-a09d9b4aefdd?auto=format&fit=crop&w=900&q=80',
+  },
+];
+
+const DIVERSE_FALLBACK_IMAGES = [
+  '/dishes/dosa-tiffin.jpg',
+  '/dishes/biryani-rice.jpg',
+  '/dishes/tomato-rasam.jpg',
+  '/dishes/masala-noodles.jpg',
+  '/dishes/carrot-halwa.jpg',
+  '/dishes/meen-fry.jpg',
+];
+
+function hashText(value: string): number {
+  let hash = 0;
+  for (let i = 0; i < value.length; i++) {
+    hash = (hash * 31 + value.charCodeAt(i)) >>> 0;
+  }
+  return hash;
+}
+
+export function getCategoryMeta(category?: RecipeCategory | string): RecipeVisualMeta {
   if (category && category in CATEGORY_META) {
     return CATEGORY_META[category as RecipeCategory];
   }
   return CATEGORY_META['Other Family Classics'];
+}
+
+/**
+ * Resolves a dish-specific image by inspecting recipe title and ingredients first,
+ * so distinct dishes in the same/default category show unique culinary photography.
+ */
+export function getRecipeVisual(
+  category?: RecipeCategory | string,
+  title?: string | null,
+  ingredients?: Array<Pick<Ingredient, 'name'>>
+): RecipeVisualMeta {
+  const base = getCategoryMeta(category);
+  const searchCorpus = [
+    title || '',
+    ...(ingredients || []).slice(0, 6).map((i) => i.name),
+  ]
+    .join(' ')
+    .trim();
+
+  if (searchCorpus) {
+    for (const rule of DISH_IMAGE_RULES) {
+      if (rule.pattern.test(searchCorpus)) {
+        return { ...base, image: rule.image };
+      }
+    }
+  }
+
+  if ((!category || category === 'Other Family Classics') && title && title.trim()) {
+    const idx = hashText(title.trim().toLowerCase()) % DIVERSE_FALLBACK_IMAGES.length;
+    return { ...base, image: DIVERSE_FALLBACK_IMAGES[idx] };
+  }
+
+  return base;
 }

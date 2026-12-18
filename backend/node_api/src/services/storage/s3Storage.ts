@@ -78,6 +78,20 @@ export class S3AudioStorageService implements AudioStorageService {
     return getSignedUrl(this.client, command, { expiresIn: expiresInSeconds });
   }
 
+  async readObjectBuffer(key: string): Promise<Buffer> {
+    const res = await this.client.send(
+      new GetObjectCommand({
+        Bucket: this.bucket,
+        Key: key,
+      })
+    );
+    if (!res.Body) {
+      throw new Error(`Audio object '${key}' has an empty body in S3.`);
+    }
+    const bytes = await res.Body.transformToByteArray();
+    return Buffer.from(bytes);
+  }
+
   async deleteObject(key: string): Promise<void> {
     try {
       await this.client.send(

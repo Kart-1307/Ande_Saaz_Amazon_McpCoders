@@ -1,4 +1,4 @@
-import { env, isS3Configured } from '../config/env.js';
+import { env, isS3Configured, resolveAiMode } from '../config/env.js';
 import type {
   ProcessingStageItem,
   RecipeRecord,
@@ -12,9 +12,11 @@ import { logStructured } from './logger.js';
 
 export function buildInitialStages(
   now: string | null = null,
-  liveAws = !env.simulateAiPipeline && isS3Configured()
+  liveAi = resolveAiMode() === 'gemini' || (resolveAiMode() === 'aws' && isS3Configured())
 ): ProcessingStageItem[] {
-  const mode: 'real' | 'simulated_demo' = liveAws ? 'real' : 'simulated_demo';
+  const mode: 'real' | 'simulated_demo' = liveAi ? 'real' : 'simulated_demo';
+  const aiMode = resolveAiMode();
+  const isGemini = liveAi && aiMode === 'gemini';
   return [
     {
       key: 'AUDIO_UPLOADED',
@@ -26,8 +28,14 @@ export function buildInitialStages(
     },
     {
       key: 'TRANSCRIPTION_PENDING',
-      label: liveAws ? 'Amazon Transcribe' : 'Transcription pending',
-      description: liveAws
+      label: isGemini
+        ? 'Gemini Audio Transcription'
+        : liveAi
+        ? 'Amazon Transcribe'
+        : 'Transcription pending',
+      description: isGemini
+        ? `Gemini (${env.geminiModel}) transcribing spoken audio verbatim.`
+        : liveAi
         ? 'Amazon Transcribe Batch converting spoken audio to text.'
         : 'Demo – Not Actually Transcribed (Amazon Transcribe adapter ready).',
       status: 'pending',
@@ -36,8 +44,14 @@ export function buildInitialStages(
     },
     {
       key: 'EXTRACTION_PENDING',
-      label: liveAws ? 'Amazon Bedrock Extraction' : 'Recipe extraction pending',
-      description: liveAws
+      label: isGemini
+        ? 'Gemini Recipe Extraction'
+        : liveAi
+        ? 'Amazon Bedrock Extraction'
+        : 'Recipe extraction pending',
+      description: isGemini
+        ? `Gemini (${env.geminiModel}) structuring spoken ingredients & steps.`
+        : liveAi
         ? `Amazon Bedrock (${env.bedrockModelId}) structuring ingredients & steps.`
         : 'Demo – Simulated AI extraction preserving vague measurements.',
       status: 'pending',
@@ -46,8 +60,10 @@ export function buildInitialStages(
     },
     {
       key: 'VERIFICATION_PENDING',
-      label: liveAws ? 'Anti-Hallucination Audit' : 'Recipe verification pending',
-      description: liveAws
+      label: liveAi ? 'Anti-Hallucination Audit' : 'Recipe verification pending',
+      description: isGemini
+        ? 'Pass 2 Gemini + deterministic audit verifying spoken quantities.'
+        : liveAi
         ? 'Pass 2 Bedrock + deterministic audit verifying spoken quantities.'
         : 'Demo – Anti-hallucination check & missing-details audit.',
       status: 'pending',
@@ -102,7 +118,7 @@ export class SimulatedProcessingPipeline {
     private readonly transcription: ITranscriptionService,
     private readonly extraction: IRecipeExtractionService,
     private readonly eventBridge: EventBridgeService
-  ) {}
+  ) { }
 
   async run(
     userId: number,
@@ -191,8 +207,14 @@ export class SimulatedProcessingPipeline {
 
       if (stepDelayMs > 0) await delay(stepDelayMs);
       const finalTitle = initial.title || extracted.structuredRecipe.dishName;
+      const refinedCategory =
+        initial.category === 'Other Family Classics' &&
+        extracted.structuredRecipe.suggestedCategory
+          ? extracted.structuredRecipe.suggestedCategory
+          : initial.category;
       const readyRecord = await advance('READY', 'READY', {
         title: finalTitle,
+        category: refinedCategory,
         rawTranscript: transcriptRes.transcript,
         transcriptS3Key: transcriptRes.transcriptS3Key ?? null,
         transcribeJobName: transcriptRes.transcribeJobName,
@@ -218,6 +240,8 @@ export class SimulatedProcessingPipeline {
         title: finalTitle,
         detail: transcriptRes.isDemo
           ? `Audio archived (${initial.storageBackend}) & demo transcript/recipe prepared.`
+          : resolveAiMode() === 'gemini'
+          ? `Transcribed & structured with Gemini (${env.geminiModel}) from ${initial.storageBackend}.`
           : `Transcribed via Amazon Transcribe & structured with Amazon Bedrock (${env.bedrockModelId}).`,
         createdAt: new Date().toISOString(),
       });

@@ -12,6 +12,10 @@ import { auditStructuredRecipeDeterministically } from '../src/services/ai/bedro
 import { SimulatedStrandsExtractionService } from '../src/services/ai/recipeExtractionInterface.js';
 import { SimulatedTranscriptionService } from '../src/services/ai/transcriptionInterface.js';
 import { DynamoRecipeRepository } from '../src/services/db/dynamoRecipeRepo.js';
+import {
+  GeminiExtractionService,
+  GeminiTranscriptionService,
+} from '../src/services/ai/geminiAiServices.js';
 import { SqliteRecipeRepository } from '../src/services/db/sqliteRecipeRepo.js';
 import { EventBridgeService } from '../src/services/events/eventBridgeService.js';
 import { LocalAudioStorageService } from '../src/services/storage/localStorage.js';
@@ -333,4 +337,263 @@ test('DynamoRecipeRepository.updateRecipe skips undefined values in UpdateExpres
     assert.ok(ph in vals, `Placeholder ${ph} missing in ExpressionAttributeValues`);
     assert.notEqual(vals[ph], undefined);
   }
+});
+
+test('GeminiTranscriptionService reads audio bytes from storage, calls Gemini inlineData, and errors without API key', async () => {
+  const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'andaaz-se-gemini-tr-'));
+  const storage = new LocalAudioStorageService(tempDir);
+  const key = 'raw-audio/user-1/sample.webm';
+  await storage.writeObject(key, Buffer.from('FAKE_WEBM_AUDIO_BYTES'));
+
+  const prevGeminiKey = env.geminiApiKey;
+  const prevFetch = globalThis.fetch;
+  const service = new GeminiTranscriptionService(storage);
+
+  try {
+    env.geminiApiKey = '';
+    await assert.rejects(
+      () =>
+        service.transcribe({
+          recipeId: 'r-gem-1',
+          audioS3Key: key,
+          audioMimeType: 'audio/webm;codecs=opus',
+          languageMode: 'en-IN',
+          speakerName: 'Paati',
+        }),
+      /GEMINI_API_KEY is not configured/
+    );
+
+    env.geminiApiKey = 'test-gemini-key';
+    let seenUrl = '';
+    let seenInlineMime = '';
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      seenUrl = String(input);
+      const parsedBody = JSON.parse(String(init?.body || '{}')) as {
+        contents?: Array<{ parts?: Array<{ inlineData?: { mimeType?: string; data?: string } }> }>;
+      };
+      seenInlineMime = parsedBody.contents?.[0]?.parts?.[0]?.inlineData?.mimeType || '';
+      return new Response(
+        JSON.stringify({
+          candidates: [
+            {
+              content: {
+                parts: [{ text: 'First add konjam ghee and roast cashews until golden.' }],
+              },
+            },
+          ],
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      );
+    }) as typeof fetch;
+
+    const result = await service.transcribe({
+      recipeId: 'r-gem-1',
+      audioS3Key: key,
+      audioMimeType: 'audio/webm;codecs=opus',
+      languageMode: 'ta-IN',
+      titleHint: 'Carrot Halwa',
+      speakerName: 'Paati',
+    });
+
+    assert.equal(result.isDemo, false);
+    assert.equal(result.sampleKey, 'gemini-audio');
+    assert.match(seenUrl, /generativelanguage\.googleapis\.com/);
+    assert.equal(seenInlineMime, 'audio/webm');
+    assert.equal(result.transcript, 'First add konjam ghee and roast cashews until golden.');
+  } finally {
+    env.geminiApiKey = prevGeminiKey;
+    globalThis.fetch = prevFetch;
+    fs.rmSync(tempDir, { recursive: true, force: true });
+  }
+});
+
+test('GeminiExtractionService performs 2-pass extraction, deterministic audit, and clarification merge', async () => {
+  const prevGeminiKey = env.geminiApiKey;
+  const prevFetch = globalThis.fetch;
+  const extractor = new GeminiExtractionService();
+
+  try {
+    env.geminiApiKey = 'test-gemini-key';
+    let callCount = 0;
+
+    globalThis.fetch = (async () => {
+      callCount += 1;
+      if (callCount === 1 || callCount === 2) {
+        return new Response(
+          JSON.stringify({
+            candidates: [
+              {
+                content: {
+                  parts: [
+                    {
+                      text: JSON.stringify({
+                        dishName: 'Carrot Halwa',
+                        summary: 'Traditional halwa made with ghee and grated carrot.',
+                        ingredients: [
+                          {
+                            name: 'Ghee',
+                            spokenQuantity: '2 tbsp',
+                            isVague: false,
+                            provenance: 'explicit',
+                          },
+                          {
+                            name: 'Carrot',
+                            spokenQuantity: '2 cups',
+                            isVague: false,
+                            provenance: 'explicit',
+                          },
+                        ],
+                        steps: [
+                          {
+                            stepNumber: 1,
+                            instruction: 'Add ghee and roast 2 cups grated carrot until raw smell goes.',
+                            sensoryCues: ['Aroma: raw smell disappears'],
+                            explicitTiming: '12 minutes',
+                            provenance: 'explicit',
+                          },
+                        ],
+                        cookingTips: ['Roast slowly'],
+                        culturalExpressions: [{ phrase: 'konjam', meaning: 'a little / some' }],
+                        aiOrganizedNotes: [],
+                        missingInformation: ['Exact quantity of ghee'],
+                      }),
+                    },
+                  ],
+                },
+              },
+            ],
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        );
+      }
+
+      return new Response(
+        JSON.stringify({
+          candidates: [
+            {
+              content: {
+                parts: [
+                  {
+                    text: JSON.stringify({
+                      dishName: 'Carrot Halwa',
+                      summary: 'Traditional halwa made with 3 tbsp ghee and grated carrot.',
+                      ingredients: [
+                        {
+                          name: 'Ghee',
+                          spokenQuantity: '3 tbsp',
+                          isVague: false,
+                          provenance: 'explicit',
+                        },
+                        {
+                          name: 'Carrot',
+                          spokenQuantity: '2 cups',
+                          isVague: false,
+                          provenance: 'explicit',
+                        },
+                      ],
+                      steps: [
+                        {
+                          stepNumber: 1,
+                          instruction: 'Add 3 tbsp ghee and roast 2 cups grated carrot.',
+                          sensoryCues: ['Aroma: raw smell disappears'],
+                          explicitTiming: '10 minutes',
+                          provenance: 'explicit',
+                        },
+                      ],
+                      cookingTips: [],
+                      culturalExpressions: [],
+                      aiOrganizedNotes: [],
+                      missingInformation: [],
+                    }),
+                  },
+                ],
+              },
+            },
+          ],
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      );
+    }) as typeof fetch;
+
+    const rawTranscript = 'Add konjam ghee and roast 2 cups grated carrot until raw smell goes.';
+    const extracted = await extractor.extract({
+      transcript: rawTranscript,
+      speakerName: 'Paati',
+      category: 'Sweets & Halwa',
+      languageMode: 'en-IN',
+      titleHint: 'Carrot Halwa',
+    });
+
+    assert.equal(callCount, 2);
+    assert.equal(extracted.isDemo, false);
+    assert.equal(extracted.structuredRecipe.ingredients[0].spokenQuantity, 'not specified');
+    assert.equal(extracted.structuredRecipe.ingredients[0].isVague, true);
+    assert.equal(extracted.structuredRecipe.ingredients[1].spokenQuantity, '2 cups');
+    assert.equal(extracted.structuredRecipe.steps[0].explicitTiming, null);
+
+    const merged = await extractor.mergeClarification(
+      extracted.structuredRecipe,
+      'Use 3 tbsp ghee and roast for 10 minutes.',
+      { originalTranscript: rawTranscript, languageMode: 'en-IN' }
+    );
+
+    assert.equal(callCount, 4);
+    assert.equal(merged.isDemo, false);
+    assert.equal(merged.structuredRecipe.ingredients[0].spokenQuantity, '3 tbsp');
+    assert.equal(merged.structuredRecipe.steps[0].explicitTiming, '10 minutes');
+  } finally {
+    env.geminiApiKey = prevGeminiKey;
+    globalThis.fetch = prevFetch;
+  }
+});
+
+test('Audit preserves beginnerEstimate, beginnerTimingHint, and Tamil spoken phrases while keeping spokenQuantity honest', () => {
+  const raw = 'Vanjaram meen oru naalu slice eduthu, konjam milagai thoolu and uppu podunga.';
+  const audited = auditStructuredRecipeDeterministically(
+    {
+      dishName: 'Vanjaram Meen Fry',
+      summary: 'Crispy South Indian seer fish fry.',
+      suggestedCategory: 'Curries & Gravies',
+      ingredients: [
+        {
+          name: 'Vanjaram meen',
+          spokenQuantity: 'oru naalu slice',
+          beginnerEstimate: '~4 medium steaks (~400g)',
+          isVague: true,
+          provenance: 'explicit',
+        },
+        {
+          name: 'Milagai thoolu',
+          spokenQuantity: '2 tbsp',
+          beginnerEstimate: '~1.5 tsp',
+          isVague: false,
+          provenance: 'explicit',
+        },
+      ],
+      steps: [
+        {
+          stepNumber: 1,
+          instruction: 'Marinate fish slices with spices and shallow fry on tawa.',
+          sensoryCues: ['Visual: crisp masala crust'],
+          explicitTiming: '10 minutes',
+          beginnerTimingHint: '~4 mins per side on medium flame',
+          provenance: 'explicit',
+        },
+      ],
+      cookingTips: [],
+      culturalExpressions: [],
+      aiOrganizedNotes: [],
+      missingInformation: [],
+    },
+    raw
+  );
+
+  assert.equal(audited.suggestedCategory, 'Curries & Gravies');
+  assert.equal(audited.ingredients[0].spokenQuantity, 'oru naalu slice');
+  assert.equal(audited.ingredients[0].beginnerEstimate, '~4 medium steaks (~400g)');
+  assert.equal(audited.ingredients[1].spokenQuantity, 'not specified');
+  assert.equal(audited.ingredients[1].isVague, true);
+  assert.equal(audited.ingredients[1].beginnerEstimate, '~1.5 tsp');
+  assert.equal(audited.steps[0].explicitTiming, null);
+  assert.equal(audited.steps[0].beginnerTimingHint, '~4 mins per side on medium flame');
 });

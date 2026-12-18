@@ -4,10 +4,15 @@ import {
   env,
   isDynamoConfigured,
   isS3Configured,
+  resolveAiMode,
 } from './config/env.js';
 import { registerRoutes, type ApiDependencies } from './routes/recipes.js';
 import { AwsTranscribeService } from './services/ai/awsTranscribeService.js';
 import { BedrockExtractionService } from './services/ai/bedrockExtractionService.js';
+import {
+  GeminiExtractionService,
+  GeminiTranscriptionService,
+} from './services/ai/geminiAiServices.js';
 import { SimulatedStrandsExtractionService } from './services/ai/recipeExtractionInterface.js';
 import { SimulatedTranscriptionService } from './services/ai/transcriptionInterface.js';
 import { DynamoRecipeRepository } from './services/db/dynamoRecipeRepo.js';
@@ -26,13 +31,19 @@ export function createDefaultDependencies(): ApiDependencies {
     ? new S3AudioStorageService()
     : new LocalAudioStorageService();
 
-  const useLiveAwsAi = !env.simulateAiPipeline && isS3Configured();
-  const transcription = useLiveAwsAi
-    ? new AwsTranscribeService()
-    : new SimulatedTranscriptionService();
-  const extraction = !env.simulateAiPipeline
-    ? new BedrockExtractionService()
-    : new SimulatedStrandsExtractionService();
+  const aiMode = resolveAiMode();
+  const transcription =
+    aiMode === 'aws' && isS3Configured()
+      ? new AwsTranscribeService()
+      : aiMode === 'gemini'
+      ? new GeminiTranscriptionService(storage)
+      : new SimulatedTranscriptionService();
+  const extraction =
+    aiMode === 'aws'
+      ? new BedrockExtractionService()
+      : aiMode === 'gemini'
+      ? new GeminiExtractionService()
+      : new SimulatedStrandsExtractionService();
 
   return {
     repo,

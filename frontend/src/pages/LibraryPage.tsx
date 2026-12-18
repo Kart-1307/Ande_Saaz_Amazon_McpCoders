@@ -16,7 +16,7 @@ import {
   X,
 } from 'lucide-react';
 import { deleteRecipe, listRecipes, updateRecipe } from '../api/client';
-import { getCategoryMeta } from '../components/CategoryVisual';
+import { getRecipeVisual } from '../components/CategoryVisual';
 import { AmbientKitchenBackdrop, TiltCard } from '../components/MotionPrimitives';
 import { RecipeStatusBadge } from '../components/RecipeStatusBadge';
 import { RecipeCardSkeletonGrid } from '../components/SkeletonCards';
@@ -321,7 +321,10 @@ export function LibraryPage() {
           <motion.div layout className="grid gap-6 sm:grid-cols-2 lg:grid-cols-3">
             <AnimatePresence mode="popLayout">
               {filtered.map((item, idx) => {
-                const meta = getCategoryMeta(item.category);
+                const meta = getRecipeVisual(
+                  item.category,
+                  [item.title, item.dishName, item.summary].filter(Boolean).join(' ')
+                );
                 const isProcessing =
                   item.status !== 'READY' &&
                   item.status !== 'FAILED' &&

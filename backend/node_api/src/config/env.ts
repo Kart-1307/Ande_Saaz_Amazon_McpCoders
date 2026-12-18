@@ -16,6 +16,15 @@ function resolveFromRoot(rawPath: string | undefined, fallbackRelative: string):
   return path.isAbsolute(rawPath) ? rawPath : path.resolve(NODE_API_ROOT, rawPath);
 }
 
+export type AiPipelineMode = 'demo' | 'gemini' | 'aws';
+
+export function resolveAiMode(): AiPipelineMode {
+  if (env.simulateAiPipeline) return 'demo';
+  const raw = (env.aiMode || process.env.AI_MODE || 'gemini').trim().toLowerCase();
+  if (raw === 'aws') return 'aws';
+  return 'gemini';
+}
+
 export const env = {
   port: Number(process.env.PORT || 8002),
   host: process.env.HOST || '127.0.0.1',
@@ -31,6 +40,9 @@ export const env = {
   dynamoTable: (process.env.AWS_DYNAMODB_TABLE || '').trim(),
   eventBridgeBusName: (process.env.EVENTBRIDGE_BUS_NAME || '').trim(),
   bedrockModelId: (process.env.BEDROCK_MODEL_ID || 'amazon.nova-lite-v1:0').trim(),
+  geminiApiKey: (process.env.GEMINI_API_KEY || '').trim(),
+  geminiModel: (process.env.GEMINI_MODEL || 'gemini-3.5-flash').trim(),
+  aiMode: (process.env.AI_MODE || 'gemini').trim().toLowerCase(),
   simulateAiPipeline: process.env.SIMULATE_AI_PIPELINE !== 'false',
   repoRoot: REPO_ROOT,
 };
@@ -48,9 +60,13 @@ export function isEventBridgeConfigured(): boolean {
 }
 
 export function isTranscribeConfigured(): boolean {
-  return Boolean(env.s3Bucket && !env.simulateAiPipeline);
+  return Boolean(env.s3Bucket && !env.simulateAiPipeline && resolveAiMode() === 'aws');
 }
 
 export function isBedrockConfigured(): boolean {
-  return Boolean(!env.simulateAiPipeline);
+  return Boolean(!env.simulateAiPipeline && resolveAiMode() === 'aws');
+}
+
+export function isGeminiConfigured(): boolean {
+  return Boolean(!env.simulateAiPipeline && resolveAiMode() === 'gemini' && env.geminiApiKey);
 }

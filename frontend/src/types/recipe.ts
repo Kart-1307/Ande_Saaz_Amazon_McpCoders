@@ -37,6 +37,7 @@ export type ProvenanceType = 'explicit' | 'ai_organized';
 export interface Ingredient {
   name: string;
   spokenQuantity: string;
+  beginnerEstimate?: string | null;
   isVague: boolean;
   provenance: ProvenanceType;
 }
@@ -46,6 +47,7 @@ export interface RecipeStep {
   instruction: string;
   sensoryCues: string[];
   explicitTiming: string | null;
+  beginnerTimingHint?: string | null;
   provenance: ProvenanceType;
 }
 
@@ -63,6 +65,7 @@ export interface BilingualGloss {
 export interface StructuredRecipe {
   dishName: string;
   summary: string;
+  suggestedCategory?: RecipeCategory | null;
   ingredients: Ingredient[];
   steps: RecipeStep[];
   cookingTips: string[];

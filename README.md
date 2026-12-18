@@ -23,7 +23,7 @@
 
 ## AWS Serverless Architecture
 
-See [docs/architecture.mmd](docs/architecture.mmd), [docs/api-contract.md](docs/api-contract.md), and the step-by-step [AWS Account & Service Setup Guide](docs/aws-setup-guide.md).
+See [docs/architecture.mmd](docs/architecture.mmd), [docs/api-contract.md](docs/api-contract.md), the [AWS Account & Service Setup Guide](docs/aws-setup-guide.md), and the [Team KT & Onboarding Guide](docs/team-kt-guide.md).
 
 | Component | AWS Service | Details |
 |---|---|---|
@@ -107,7 +107,8 @@ python -m uvicorn backend.auth_api.app:app --host 127.0.0.1 --port 8001
 cd backend/node_api
 npm install
 Copy-Item .env.example .env
-# Optional: set AWS_S3_BUCKET, AWS_DYNAMODB_TABLE, EVENTBRIDGE_BUS_NAME, AWS_REGION in .env
+# Set AWS_S3_BUCKET, AWS_DYNAMODB_TABLE, EVENTBRIDGE_BUS_NAME, AWS_REGION=us-east-1
+# Set AI_MODE=gemini, SIMULATE_AI_PIPELINE=false, and paste GEMINI_API_KEY from Google AI Studio
 npm run dev
 ```
 
@@ -120,18 +121,17 @@ npm run dev
 ```
 Open `http://localhost:5173/signup` to create an account, or `http://localhost:5173/login` to sign in.
 
-### Working vs Simulated Features
+### Active Hybrid Architecture (Live AWS + Gemini)
 
-- **Working (Real Implementation)**:
-  - Signup, Login, JWT session persistence, Profile editing (`PATCH /auth/me`), Logout.
-  - Microphone recording (start/pause/resume/stop, 60fps waveform, preview & playback).
-  - Audio file upload (validation, format/size/duration display, audio preview, XHR progress bar).
-  - Private audio archival via pre-signed `PUT` & `GET` URLs (**Amazon S3** via AWS SDK v3 when `AWS_S3_BUCKET` is set, or signed local private vault fallback).
-  - User-scoped recipe CRUD (`GET`, `POST`, `PATCH`, `DELETE`), search, category/language filters, date sorting, Dashboard stats, and Activity feed (**Amazon DynamoDB** via AWS SDK v3 when `AWS_DYNAMODB_TABLE` is set, or SQLite fallback).
-- **Simulated (Modular Demo Ready for Future AWS AI)**:
-  - Speech-to-Text (`SimulatedTranscriptionService`): clearly marked **`Demo – Not Actually Transcribed`**; does not invoke Amazon Transcribe yet.
-  - AI Recipe Extraction (`SimulatedStrandsExtractionService`): clearly marked **`Demo – Simulated AI Extraction`**; preserves vague expressions (*"konjam"*, *"oru kai alavu"*, *"as needed"*) and flags missing details.
-  - Auth provider: local SQLite + JWT (Amazon Cognito is not configured).
+- **Live AWS Services (`us-east-1`)**:
+  - Private audio storage via presigned `PUT` & `GET` URLs (**Amazon S3** via AWS SDK v3 when `AWS_S3_BUCKET` is set).
+  - User-scoped recipe CRUD, search, Dashboard stats, and Activity feed (**Amazon DynamoDB** when `AWS_DYNAMODB_TABLE` is set).
+  - Workflow event bus (**Amazon EventBridge**) and serverless SAM API/Processor stack (`infra/template.yaml`).
+- **Live Multimodal AI (`AI_MODE=gemini`)**:
+  - **Speech-to-Text (`GeminiTranscriptionService`)**: Reads uploaded `.webm`/`.mp3`/`.wav`/`.mp4` audio from S3 and transcribes verbatim (`en-IN`, `ta-IN`, `hi-IN`, `auto`).
+  - **Two-Pass Recipe Structuring (`GeminiExtractionService`)**: Preserves vague expressions (*"konjam"*, *"oru kai alavu"*, *"as needed"*) and enforces the deterministic anti-hallucination audit.
+  - **AWS Native Ready (`AI_MODE=aws`)**: `AwsTranscribeService` and `BedrockExtractionService` remain wired for instant switchover whenever Amazon Transcribe / Bedrock are active on the AWS account.
+  - **Auth Provider**: Local FastAPI + SQLite + JWT on `:8001`.
 
 ### 1. Deploy the AWS Backend Stack
 ```powershell

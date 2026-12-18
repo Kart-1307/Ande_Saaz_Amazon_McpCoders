@@ -61,6 +61,24 @@ const WRITTEN_NUMBERS = new Set([
   'half',
   'quarter',
   'dozen',
+  'oru',
+  'rendu',
+  'moonu',
+  'naalu',
+  'anju',
+  'aru',
+  'ezhu',
+  'ettu',
+  'pathu',
+  'arai',
+  'kaal',
+  'ek',
+  'do',
+  'teen',
+  'chaar',
+  'paanch',
+  'aadha',
+  'pao',
 ]);
 
 const MEASUREMENT_UNITS = new Set([
@@ -107,14 +125,28 @@ const MEASUREMENT_UNITS = new Set([
   'fahrenheit',
 ]);
 
-const structuredRecipeSchema = z.object({
+export const structuredRecipeSchema = z.object({
   dishName: z.string().min(1),
   summary: z.string().default('Traditional spoken family recipe preserved verbatim.'),
+  suggestedCategory: z
+    .enum([
+      'Curries & Gravies',
+      'Sweets & Halwa',
+      'Dal & Lentils',
+      'Breakfast & Snacks',
+      'Beverages & Filter Coffee',
+      'Pickles & Chutneys',
+      'Rice & Biryani',
+      'Other Family Classics',
+    ])
+    .nullable()
+    .optional(),
   ingredients: z
     .array(
       z.object({
         name: z.string().min(1),
         spokenQuantity: z.string().default('not specified'),
+        beginnerEstimate: z.string().nullable().optional(),
         isVague: z.boolean().default(true),
         provenance: z.enum(['explicit', 'ai_organized']).default('explicit'),
       })
@@ -127,6 +159,7 @@ const structuredRecipeSchema = z.object({
         instruction: z.string().min(1),
         sensoryCues: z.array(z.string()).default([]),
         explicitTiming: z.string().nullable().default(null),
+        beginnerTimingHint: z.string().nullable().optional(),
         provenance: z.enum(['explicit', 'ai_organized']).default('explicit'),
       })
     )
@@ -153,14 +186,15 @@ const structuredRecipeSchema = z.object({
   missingInformation: z.array(z.string()).default([]),
 });
 
-const EXTRACTION_SYSTEM_PROMPT = `You are Andaaz Se, a culinary heritage archivist preserving spoken family recipes with strict epistemic honesty.
+export const EXTRACTION_SYSTEM_PROMPT = `You are Andaaz Se, a culinary heritage archivist preserving spoken family recipes with strict epistemic honesty PLUS a practical Beginner Cook Guide.
 
 Convert the oral recipe transcript into a single valid JSON object matching StructuredRecipe:
 {
   "dishName": string,
   "summary": string,
-  "ingredients": [{ "name": string, "spokenQuantity": string, "isVague": boolean, "provenance": "explicit" | "ai_organized" }],
-  "steps": [{ "stepNumber": number, "instruction": string, "sensoryCues": string[], "explicitTiming": string | null, "provenance": "explicit" | "ai_organized" }],
+  "suggestedCategory": "Curries & Gravies" | "Sweets & Halwa" | "Dal & Lentils" | "Breakfast & Snacks" | "Beverages & Filter Coffee" | "Pickles & Chutneys" | "Rice & Biryani" | "Other Family Classics",
+  "ingredients": [{ "name": string, "spokenQuantity": string, "beginnerEstimate": string | null, "isVague": boolean, "provenance": "explicit" | "ai_organized" }],
+  "steps": [{ "stepNumber": number, "instruction": string, "sensoryCues": string[], "explicitTiming": string | null, "beginnerTimingHint": string | null, "provenance": "explicit" | "ai_organized" }],
   "cookingTips": string[],
   "culturalExpressions": [{ "phrase": string, "meaning": string }],
   "bilingualGlosses": [{ "originalPhrase": string, "englishMeaning": string, "language": string | null }],
@@ -168,24 +202,25 @@ Convert the oral recipe transcript into a single valid JSON object matching Stru
   "missingInformation": string[]
 }
 
-CRITICAL ANTI-HALLUCINATION RULES:
-1. NEVER invent numeric measurements (no '2 tbsp', '1/2 cup', '100g', '180C', '10 minutes') unless those exact numbers and units were spoken in the transcript.
-2. When the speaker uses qualitative/vague quantities ('some', 'a little', 'konjam', 'thoda sa', 'oru kai alavu', 'pinch', 'to taste') or omits a quantity, set isVague: true and set spokenQuantity to the exact spoken phrase or "not specified".
-3. Capture sensory cues (Visual, Aroma, Sound, Texture) in sensoryCues.
-4. Set explicitTiming to null unless a timing phrase was actually spoken.
-5. Put unstated/implied details (flame level, implied sweeteners/water, missing quantities) in missingInformation.
+CRITICAL ANTI-HALLUCINATION + BEGINNER HELPER RULES:
+1. NEVER invent numeric measurements in spokenQuantity or explicitTiming unless those exact numbers/units were spoken verbatim.
+2. When the speaker uses qualitative/vague quantities ('some', 'a little', 'konjam', 'thoda sa', 'oru naalu slice', 'oru kai alavu', 'pinch', 'to taste') or omits a quantity, set isVague: true and put the exact spoken phrase or "not specified" in spokenQuantity.
+3. ALWAYS provide a practical calibrated estimate in "beginnerEstimate" for every ingredient (especially vague or unstated ones!), scaled sensibly to the dish batch size (for example if "oru naalu slice" of fish = ~4 slices, give calibrated starter amounts like "~1.5 tsp", "~1/4 tsp", "~3/4 tsp", "~2 tbsp for shallow fry", or "4 medium slices (~400g)"). Prefix estimates with "~" so beginners know they are starter guides.
+4. Set explicitTiming to null unless spoken; when null, provide a helpful cooking estimate in "beginnerTimingHint" (e.g. "~3-4 mins per side on medium heat").
+5. Capture sensory cues (Visual, Aroma, Sound, Texture) in sensoryCues and put unstated details in missingInformation.
 6. Return ONLY raw JSON with no markdown commentary.`;
 
-const AUDIT_SYSTEM_PROMPT = `You are an anti-hallucination auditor verifying a StructuredRecipe JSON against the original spoken transcript.
+export const AUDIT_SYSTEM_PROMPT = `You are an anti-hallucination auditor verifying a StructuredRecipe JSON against the original spoken transcript.
 
 1. Check every spokenQuantity against the transcript. Replace any numeric measurement not spoken verbatim with "not specified" and set isVague: true.
 2. Ensure every vague spoken term (some, a little, konjam, thoda sa, handful, not specified, to taste) has isVague: true.
 3. Clear explicitTiming to null if not spoken in the transcript.
-4. Ensure unstated heat level, implied sweeteners, and omitted quantities appear in missingInformation.
-5. Return ONLY valid JSON matching StructuredRecipe.`;
+4. Keep "beginnerEstimate", "beginnerTimingHint", and "suggestedCategory" populated and calibrated so beginner cooks still have practical "~" guidance separate from verbatim spoken truth.
+5. Ensure unstated heat level, implied sweeteners, and omitted quantities appear in missingInformation.
+6. Return ONLY valid JSON matching StructuredRecipe.`;
 
-const CLARIFICATION_SYSTEM_PROMPT = `You are Andaaz Se updating an existing StructuredRecipe using a follow-up voice clarification.
-Merge ONLY details explicitly spoken in the clarification transcript, remove items from missingInformation ONLY if answered, and NEVER invent numbers not present in either transcript. Return ONLY valid JSON matching StructuredRecipe.`;
+export const CLARIFICATION_SYSTEM_PROMPT = `You are Andaaz Se updating an existing StructuredRecipe using a follow-up voice clarification.
+Merge ONLY details explicitly spoken in the clarification transcript into spokenQuantity/steps/explicitTiming, update beginnerEstimate/beginnerTimingHint accordingly, remove items from missingInformation ONLY if answered, and NEVER invent numbers in spoken fields. Return ONLY valid JSON matching StructuredRecipe.`;
 
 function extractNumberTokens(text: string): string[] {
   return text.toLowerCase().match(/\b\d+(?:\.\d+|\/\d+)?\b/g) || [];
@@ -249,6 +284,7 @@ export function auditStructuredRecipeDeterministically(
     return {
       name: ing.name.trim(),
       spokenQuantity: qty,
+      beginnerEstimate: ing.beginnerEstimate?.trim() || null,
       isVague,
       provenance: ing.provenance,
     };
@@ -274,6 +310,7 @@ export function auditStructuredRecipeDeterministically(
       instruction: step.instruction.trim(),
       sensoryCues: step.sensoryCues.map((c) => c.trim()).filter(Boolean),
       explicitTiming,
+      beginnerTimingHint: step.beginnerTimingHint?.trim() || null,
       provenance: step.provenance,
     };
   });
@@ -291,6 +328,7 @@ export function auditStructuredRecipeDeterministically(
   return {
     dishName: recipe.dishName.trim(),
     summary: recipe.summary.trim(),
+    suggestedCategory: recipe.suggestedCategory ?? null,
     ingredients: auditedIngredients,
     steps: auditedSteps,
     cookingTips: recipe.cookingTips,
@@ -301,7 +339,7 @@ export function auditStructuredRecipeDeterministically(
   };
 }
 
-function stripJsonFences(raw: string): string {
+export function stripJsonFences(raw: string): string {
   let text = raw.trim();
   if (text.startsWith('```')) {
     text = text.replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '');

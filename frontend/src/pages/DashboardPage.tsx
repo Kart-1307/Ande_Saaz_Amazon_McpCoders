@@ -15,7 +15,7 @@ import {
 } from 'lucide-react';
 import { checkApiHealth, getDashboardSummary } from '../api/client';
 import { useAuth } from '../auth';
-import { getCategoryMeta } from '../components/CategoryVisual';
+import { getCategoryMeta, getRecipeVisual } from '../components/CategoryVisual';
 import {
   AmbientKitchenBackdrop,
   AnimatedCounter,
@@ -417,7 +417,10 @@ export function DashboardPage() {
         ) : (
           <div className="mt-5 grid gap-5 sm:grid-cols-2 lg:grid-cols-3">
             {summary.recentRecipes.map((item, idx) => {
-              const meta = getCategoryMeta(item.category);
+              const meta = getRecipeVisual(
+                item.category,
+                [item.title, item.dishName, item.summary].filter(Boolean).join(' ')
+              );
               const isProcessing =
                 item.status !== 'READY' &&
                 item.status !== 'FAILED' &&

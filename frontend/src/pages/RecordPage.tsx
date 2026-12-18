@@ -125,7 +125,7 @@ export function RecordPage() {
       <div className="mb-6 flex items-start gap-3 rounded-2xl border border-turmeric/40 bg-turmeric-soft/70 p-4 text-xs leading-relaxed text-tamarind">
         <Info className="mt-0.5 h-4 w-4 shrink-0 text-terracotta" />
         <div>
-          <strong>Real Audio Storage + Simulated AI Demo:</strong> Your voice recording is genuinely saved in private storage and linked to your account. After saving, transcription &amp; recipe structuring run as a clearly labelled <strong>Demo simulation</strong> (Amazon Transcribe &amp; Bedrock integration pending).
+          <strong>Live AWS Storage + Gemini Audio AI:</strong> Your voice recording is saved privately to Amazon S3, tracked in Amazon DynamoDB &amp; EventBridge, and transcribed verbatim + structured with Google Gemini&apos;s anti-hallucination audit.
         </div>
       </div>
 

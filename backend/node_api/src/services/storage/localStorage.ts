@@ -94,6 +94,11 @@ export class LocalAudioStorageService implements AudioStorageService {
     return filePath;
   }
 
+  async readObjectBuffer(key: string): Promise<Buffer> {
+    const filePath = this.resolveSafePath(key);
+    return fs.readFile(filePath);
+  }
+
   async verifyObjectExists(key: string): Promise<{ exists: boolean; sizeBytes: number }> {
     try {
       const stats = await fs.stat(this.resolveSafePath(key));
