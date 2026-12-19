@@ -322,6 +322,7 @@ export async function downloadRecipeCardPdf(options: PdfExportOptions): Promise<
     const pageHeightMm = pdf.internal.pageSize.getHeight();
     const marginMm = 10;
     const contentWidthMm = pageWidthMm - marginMm * 2;
+    const maxBlockHeightMm = pageHeightMm - marginMm * 2;
     const gapMm = 4;
     let cursorY = marginMm;
 
@@ -333,15 +334,23 @@ export async function downloadRecipeCardPdf(options: PdfExportOptions): Promise<
         logging: false,
       });
 
-      const renderedHeightMm = (canvas.height * contentWidthMm) / canvas.width;
-      if (cursorY > marginMm && cursorY + renderedHeightMm > pageHeightMm - marginMm) {
+      let drawWidthMm = contentWidthMm;
+      let drawHeightMm = (canvas.height * drawWidthMm) / canvas.width;
+      if (drawHeightMm > maxBlockHeightMm) {
+        const shrink = maxBlockHeightMm / drawHeightMm;
+        drawWidthMm *= shrink;
+        drawHeightMm = maxBlockHeightMm;
+      }
+
+      if (cursorY > marginMm && cursorY + drawHeightMm > pageHeightMm - marginMm) {
         pdf.addPage();
         cursorY = marginMm;
       }
 
+      const drawX = marginMm + (contentWidthMm - drawWidthMm) / 2;
       const imgData = canvas.toDataURL('image/jpeg', 0.94);
-      pdf.addImage(imgData, 'JPEG', marginMm, cursorY, contentWidthMm, renderedHeightMm, undefined, 'FAST');
-      cursorY += renderedHeightMm + gapMm;
+      pdf.addImage(imgData, 'JPEG', drawX, cursorY, drawWidthMm, drawHeightMm, undefined, 'FAST');
+      cursorY += drawHeightMm + gapMm;
     }
 
     const pdfBlob = pdf.output('blob');
