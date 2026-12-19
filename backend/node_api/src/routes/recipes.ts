@@ -76,6 +76,9 @@ const updateRecipeSchema = z.object({
       dishName: z.string().trim().min(1).max(160),
       summary: z.string().trim().max(1000),
       suggestedCategory: z.enum(CATEGORIES).nullable().optional(),
+      servings: z.string().trim().max(80).nullable().optional(),
+      prepTime: z.string().trim().max(80).nullable().optional(),
+      cookTime: z.string().trim().max(80).nullable().optional(),
       imagePrompt: z.string().trim().max(600).nullable().optional(),
       ingredients: z.array(
         z.object({

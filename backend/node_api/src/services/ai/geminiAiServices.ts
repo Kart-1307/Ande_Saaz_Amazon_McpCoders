@@ -51,11 +51,12 @@ export class GeminiTranscriptionService implements ITranscriptionService {
         : 'Indian English with native culinary phrases (en-IN)';
 
     const prompt = [
-      'Transcribe the spoken recipe recording accurately and verbatim.',
+      'Transcribe the ENTIRE spoken recipe recording from start to finish accurately and completely—never skip, summarize, or omit any ingredient, seasoning, tempering spice, garnish, step, timing, heat level, or cooking tip.',
       `Expected language mode: ${languageInstruction}.`,
       request.titleHint ? `Context dish name hint: ${request.titleHint}.` : null,
       `Speaker: ${request.speakerName}.`,
-      'Preserve qualitative culinary terms verbatim (such as "some", "a little", "konjam", "thoda sa", "oru kai alavu", "as needed", "to taste") and never convert vague quantities into numeric measurements.',
+      'SCRIPT & LOANWORD RULE: When the speaker says English words inside Tamil or Hindi sentences (for example "salt", "oil", "water", "onion", "tomato", "noodles", "spoon", "cup", "pan", "cooker", "minutes"), write those English words in standard English Latin spelling ("salt", "oil", "spoon"), NEVER phonetically transliterated into Tamil or Devanagari script (never write "சால்ட்", "ஆயில்", "ஸ்பூன்"). Write native Tamil/Hindi words cleanly in proper native script or colloquial form.',
+      'Preserve qualitative culinary terms verbatim (such as "some", "a little", "konjam", "thoda sa", "oru kai alavu", "கொஞ்சம்", "தேவையான அளவு", "as needed", "to taste") and never convert vague quantities into invented numbers.',
       'Return ONLY the spoken transcript plain text with no timestamps or markdown.',
     ]
       .filter(Boolean)

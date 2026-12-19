@@ -107,9 +107,9 @@ export class GroqTranscriptionService implements ITranscriptionService {
     form.append(
       'prompt',
       [
-        'Transcribe this spoken Indian family recipe verbatim.',
+        'Transcribe the entire spoken Indian family recipe completely without skipping ingredients, timings, or steps.',
         request.titleHint ? `Dish hint: ${request.titleHint}.` : null,
-        'Keep qualitative terms like konjam, thoda sa, oru kai alavu, as needed, to taste.',
+        'Write spoken English loanwords (salt, oil, spoon, cup, minutes) in English spelling rather than phonetic Tamil/Devanagari transliteration. Keep qualitative terms like konjam, thoda sa, oru kai alavu, as needed, to taste.',
       ]
         .filter(Boolean)
         .join(' ')

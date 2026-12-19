@@ -893,3 +893,65 @@ test('SimulatedProcessingPipeline marks recipe READY before background image fin
     fs.rmSync(tempDir, { recursive: true, force: true });
   }
 });
+
+test('Audit preserves multilingual Tamil/Hindi/synonym quantities while still blocking hallucinations', () => {
+  const raw = 'ரெண்டு கப் அரிசி எடுங்க, சால்ட் அரை டீஸ்பூன் போட்டு 10 நிமிஷம் வேக வைங்க.';
+  const audited = auditStructuredRecipeDeterministically(
+    parseStructuredRecipeCandidate({
+      dishName: 'Steamed Rice',
+      summary: 'Fluffy plain rice.',
+      servings: '3 servings',
+      prepTime: '5 mins',
+      cookTime: '10 mins',
+      ingredients: [
+        {
+          name: 'Rice',
+          spokenQuantity: '2 cups',
+          beginnerEstimate: '~2 cups',
+          isVague: false,
+          provenance: 'explicit',
+        },
+        {
+          name: 'Salt',
+          spokenQuantity: '1/2 tsp',
+          beginnerEstimate: '~1/2 tsp',
+          isVague: false,
+          provenance: 'explicit',
+        },
+        {
+          name: 'Ghee',
+          spokenQuantity: '9 tbsp',
+          beginnerEstimate: '~1 tsp',
+          isVague: true,
+          provenance: 'explicit',
+        },
+      ],
+      steps: [
+        {
+          stepNumber: 1,
+          instruction: 'Cook the rice with salt for 10 mins.',
+          sensoryCues: ['tender grains'],
+          explicitTiming: '10 mins',
+          provenance: 'explicit',
+        },
+        {
+          stepNumber: 2,
+          instruction: 'Simmer for another 25 mins.',
+          sensoryCues: [],
+          explicitTiming: '25 mins',
+          provenance: 'explicit',
+        },
+      ],
+    }),
+    raw
+  );
+
+  assert.equal(audited.servings, '3 servings');
+  assert.equal(audited.prepTime, '5 mins');
+  assert.equal(audited.cookTime, '10 mins');
+  assert.equal(audited.ingredients[0].spokenQuantity, '2 cups');
+  assert.equal(audited.ingredients[1].spokenQuantity, '1/2 tsp');
+  assert.equal(audited.ingredients[2].spokenQuantity, 'not specified');
+  assert.equal(audited.steps[0].explicitTiming, '10 mins');
+  assert.equal(audited.steps[1].explicitTiming, null);
+});

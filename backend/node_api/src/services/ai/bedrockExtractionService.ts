@@ -141,6 +141,9 @@ export const structuredRecipeSchema = z.object({
     ])
     .nullable()
     .optional(),
+  servings: z.string().nullable().optional(),
+  prepTime: z.string().nullable().optional(),
+  cookTime: z.string().nullable().optional(),
   imagePrompt: z.string().nullable().optional(),
   ingredients: z
     .array(
@@ -333,6 +336,9 @@ export function parseStructuredRecipeCandidate(raw: unknown): StructuredRecipe {
         ? obj.summary.trim()
         : 'Traditional spoken family recipe preserved verbatim.',
     suggestedCategory,
+    servings: typeof obj.servings === 'string' && obj.servings.trim() ? obj.servings.trim() : null,
+    prepTime: typeof obj.prepTime === 'string' && obj.prepTime.trim() ? obj.prepTime.trim() : null,
+    cookTime: typeof obj.cookTime === 'string' && obj.cookTime.trim() ? obj.cookTime.trim() : null,
     imagePrompt:
       typeof obj.imagePrompt === 'string' && obj.imagePrompt.trim()
         ? obj.imagePrompt.trim()
@@ -354,6 +360,9 @@ Convert the oral recipe transcript into a single valid JSON object matching Stru
   "dishName": string,
   "summary": string,
   "suggestedCategory": "Curries & Gravies" | "Sweets & Halwa" | "Dal & Lentils" | "Breakfast & Snacks" | "Beverages & Filter Coffee" | "Pickles & Chutneys" | "Rice & Biryani" | "Other Family Classics",
+  "servings": string | null,
+  "prepTime": string | null,
+  "cookTime": string | null,
   "imagePrompt": string,
   "ingredients": [{ "name": string, "group": string | null, "spokenQuantity": string, "beginnerEstimate": string | null, "isVague": boolean, "provenance": "explicit" | "ai_organized" }],
   "steps": [{ "stepNumber": number, "instruction": string, "sensoryCues": string[], "explicitTiming": string | null, "beginnerTimingHint": string | null, "provenance": "explicit" | "ai_organized" }],
@@ -364,43 +373,197 @@ Convert the oral recipe transcript into a single valid JSON object matching Stru
   "missingInformation": string[]
 }
 
-CRITICAL ANTI-HALLUCINATION + BEGINNER HELPER RULES:
-1. NEVER invent numeric measurements in spokenQuantity or explicitTiming unless those exact numbers/units were spoken verbatim.
-2. When the speaker uses qualitative/vague quantities ('some', 'a little', 'konjam', 'thoda sa', 'oru naalu slice', 'oru kai alavu', 'pinch', 'to taste') or omits a quantity, set isVague: true and put the exact spoken phrase or "not specified" in spokenQuantity.
-3. Group ingredients cleanly when the dish has stages (e.g. "Marinade", "Tempering & Whole Spices", "Gravy & Garnish") or leave group null for simple dishes.
-4. ALWAYS provide a practical calibrated estimate in "beginnerEstimate" for every ingredient (especially vague or unstated ones!), scaled sensibly to the dish batch size (prefix with "~").
-5. Format spoken durations in "explicitTiming" cleanly with readable numerals/units (e.g. "1 hour", "5–6 mins", "30–45 mins" instead of phonetic Tamil/Hindi transliterations like "5 டு 6 மினிட்ஸ்"). Set explicitTiming to null unless spoken; when null, provide a helpful estimate in "beginnerTimingHint".
-6. Provide a vivid, specific "imagePrompt" (1 sentence, editorial overhead food photography, authentic vessel, NO text/watermarks) tailored strictly to the dish (e.g. South Indian rice congee in an earthen bowl, not generic dosa/idli).
-7. Capture sensory cues in sensoryCues, avoid duplicate phrases across culturalExpressions and bilingualGlosses, and put unstated details in missingInformation.
+CRITICAL TRANSLATION, COMPLETENESS & ANTI-HALLUCINATION RULES:
+1. CLEAN ENGLISH OUTPUT (NO PHONETIC LOANWORDS): Write dishName, summary, ingredients[].name, steps[].instruction, steps[].sensoryCues, cookingTips, and missingInformation in clear, natural English. Translate regional ingredient/action names cleanly (e.g. "உப்பு"/"Uppu"/"Namak"/"சால்ட்" -> "Salt"; "எண்ணெய்"/"Ennai"/"ஆயில்" -> "Cooking oil"; "மஞ்சள் தூள்"/"Manjal thool" -> "Turmeric powder"; "கருவேப்பிலை" -> "Curry leaves"; "கொத்தமல்லி" -> "Coriander leaves"). NEVER leave phonetic transliterations of English words (like "சால்ட்", "ஆயில்", "ஸ்பூன்", "மினிட்ஸ்") in English fields! For authentic regional dish titles, write clear English + familiar name, e.g. "Spicy Mutton Gravy (Mutton Kuzhambu)" or "Tomato Rasam".
+2. COMPLETE EXTRACTION (NO SKIPPED DETAILS): Extract EVERY single ingredient mentioned anywhere in the audio (including water, salt, oil, ghee, tempering items, and garnish) and EVERY distinct cooking step in chronological order without skipping or collapsing steps. Also capture heat/flame levels, vessels (pressure cooker, kadai, earthen pot), servings, prepTime, and cookTime when mentioned or reasonably implied for servings/timing hints (if spoken explicitly, state it; if not spoken, set servings/prepTime/cookTime cleanly or null).
+3. ANTI-HALLUCINATION ON SPOKEN TRUTH: NEVER invent numeric measurements in spokenQuantity or explicitTiming unless spoken in the transcript (digits, written number words, or Tamil/Hindi number words like "ஒரு"/"ரெண்டு"/"அரை"/"ek"/"aadha").
+4. VAGUE QUANTITIES & BEGINNER ESTIMATES: When the speaker uses qualitative/vague quantities ('some', 'a little', 'konjam', 'thoda sa', 'oru naalu slice', 'oru kai alavu', 'கொஞ்சம்', 'தேவையான அளவு', 'pinch', 'to taste') or omits a quantity, set isVague: true and keep the concise spoken phrase or "not specified" in spokenQuantity. ALWAYS provide a practical calibrated measurement in "beginnerEstimate" for every ingredient (prefix with "~").
+5. CLEAN READABLE TIMINGS: Format spoken durations in "explicitTiming" cleanly with standard English numerals/units (e.g. "1 hour", "5–6 mins", "10 mins" — even when spoken as "10 நிமிஷம்" or "5 டு 6 மினிட்ஸ்"). Set explicitTiming to null unless spoken; when null, provide a helpful estimate in "beginnerTimingHint".
+6. BILINGUAL GLOSSES: Only include genuinely cultural or regional culinary terms/idioms (e.g. "மணக்க மணக்க" -> "Aromatic / fragrant", "கை அளவு" -> "Handful estimate"), NOT phonetic English loanwords like "சால்ட்" -> "Salt". Avoid duplicate entries across culturalExpressions and bilingualGlosses.
+7. GROUPING & IMAGE PROMPT: Group ingredients cleanly when the dish has stages (e.g. "Marinade", "Tempering & Whole Spices", "Gravy & Garnish"). Provide a vivid 1-sentence editorial food photography "imagePrompt" tailored strictly to this exact dish and vessel, with NO text/watermarks.
 8. Return ONLY raw JSON with no markdown commentary.`;
 
 export const AUDIT_SYSTEM_PROMPT = `You are an anti-hallucination auditor verifying a StructuredRecipe JSON against the original spoken transcript.
 
-1. Check every spokenQuantity against the transcript. Replace any numeric measurement not spoken verbatim with "not specified" and set isVague: true.
-2. Ensure every vague spoken term (some, a little, konjam, thoda sa, handful, not specified, to taste) has isVague: true.
-3. Clear explicitTiming to null if not spoken in the transcript; keep spoken timings clean ("5–6 mins", "1 hour").
-4. Keep "beginnerEstimate", "beginnerTimingHint", ingredient "group", "imagePrompt", and "suggestedCategory" populated and calibrated separate from verbatim spoken truth.
-5. Ensure unstated heat level, implied sweeteners, and omitted quantities appear in missingInformation.
+1. Check every spokenQuantity against the transcript (honoring English and Tamil/Hindi number words and units). Replace any invented numeric measurement not present in the transcript with "not specified" and set isVague: true.
+2. Ensure vague spoken terms (some, a little, konjam, thoda sa, handful, not specified, to taste) have isVague: true.
+3. Verify all ingredients[].name and steps[].instruction are clean English with zero phonetic Tamil/Hindi transliterations of English words (convert "சால்ட்" -> "Salt", etc.).
+4. Keep "beginnerEstimate", "beginnerTimingHint", ingredient "group", "servings", "prepTime", "cookTime", "imagePrompt", and "suggestedCategory" populated.
+5. Ensure unstated heat levels, implied liquids, and omitted quantities appear in missingInformation.
 6. Return ONLY valid JSON matching StructuredRecipe.`;
 
 export const CLARIFICATION_SYSTEM_PROMPT = `You are Andaaz Se updating an existing StructuredRecipe using a follow-up voice clarification.
-Merge ONLY details explicitly spoken in the clarification transcript into spokenQuantity/steps/explicitTiming, update beginnerEstimate/beginnerTimingHint accordingly, remove items from missingInformation ONLY if answered, and NEVER invent numbers in spoken fields. Return ONLY valid JSON matching StructuredRecipe.`;
+Translate any spoken Tamil/Hindi details cleanly into standard English (no phonetic loanwords like "சால்ட்"), merge ONLY details explicitly spoken in the clarification transcript into spokenQuantity/steps/explicitTiming, update beginnerEstimate/beginnerTimingHint accordingly, remove items from missingInformation ONLY if answered, and NEVER invent numbers in spoken fields. Return ONLY valid JSON matching StructuredRecipe.`;
 
-function extractNumberTokens(text: string): string[] {
-  return text.toLowerCase().match(/\b\d+(?:\.\d+|\/\d+)?\b/g) || [];
-}
+const SPOKEN_NUMBER_EQUIV: Record<string, string[]> = {
+  half: ['0.5', '1/2', 'half'],
+  arai: ['0.5', '1/2', 'half'],
+  'அரை': ['0.5', '1/2', 'half'],
+  'ஆப்': ['0.5', '1/2', 'half'],
+  'ஆஃப்': ['0.5', '1/2', 'half'],
+  aadha: ['0.5', '1/2', 'half'],
+  'आधा': ['0.5', '1/2', 'half'],
+  quarter: ['0.25', '1/4', 'quarter'],
+  kaal: ['0.25', '1/4', 'quarter'],
+  'கால்': ['0.25', '1/4', 'quarter'],
+  pao: ['0.25', '1/4', 'quarter'],
+  one: ['1', 'one'],
+  oru: ['1', 'one'],
+  'ஒரு': ['1', 'one'],
+  'ஒன்னு': ['1', 'one'],
+  ek: ['1', 'one'],
+  'एक': ['1', 'one'],
+  two: ['2', 'two'],
+  rendu: ['2', 'two'],
+  'இரண்டு': ['2', 'two'],
+  'ரெண்டு': ['2', 'two'],
+  do: ['2', 'two'],
+  'दो': ['2', 'two'],
+  three: ['3', 'three'],
+  moonu: ['3', 'three'],
+  'மூன்று': ['3', 'three'],
+  'மூணு': ['3', 'three'],
+  teen: ['3', 'three'],
+  'तीन': ['3', 'three'],
+  four: ['4', 'four'],
+  naalu: ['4', 'four'],
+  'நான்கு': ['4', 'four'],
+  'நாலு': ['4', 'four'],
+  chaar: ['4', 'four'],
+  'चार': ['4', 'four'],
+  five: ['5', 'five'],
+  anju: ['5', 'five'],
+  'ஐந்து': ['5', 'five'],
+  'அஞ்சு': ['5', 'five'],
+  paanch: ['5', 'five'],
+  'पांच': ['5', 'five'],
+  six: ['6', 'six'],
+  aru: ['6', 'six'],
+  'ஆறு': ['6', 'six'],
+  seven: ['7', 'seven'],
+  ezhu: ['7', 'seven'],
+  'ஏழு': ['7', 'seven'],
+  eight: ['8', 'eight'],
+  ettu: ['8', 'eight'],
+  'எட்டு': ['8', 'eight'],
+  nine: ['9', 'nine'],
+  'ஒன்பது': ['9', 'nine'],
+  ten: ['10', 'ten'],
+  pathu: ['10', 'ten'],
+  'பத்து': ['10', 'ten'],
+  das: ['10', 'ten'],
+  twelve: ['12', 'twelve'],
+  dozen: ['12', 'dozen'],
+};
+
+const UNIT_SYNONYM_GROUPS: string[][] = [
+  [
+    'tsp',
+    'teaspoon',
+    'teaspoons',
+    'spoon',
+    'spoons',
+    'ஸ்பூன்',
+    'டீஸ்பூன்',
+    'கரண்டி',
+    'சின்ன கரண்டி',
+    'चम्मच',
+  ],
+  [
+    'tbsp',
+    'tablespoon',
+    'tablespoons',
+    'spoon',
+    'spoons',
+    'ஸ்பூன்',
+    'டேபிள்ஸ்பூன்',
+    'கரண்டி',
+    'பெரிய கரண்டி',
+    'चम्मच',
+  ],
+  ['cup', 'cups', 'கப்', 'டம்ளர்', 'tumbler', 'glass', 'कप', 'कटोरी'],
+  ['ml', 'மில்லி', 'மில்லி லிட்டர்', 'मिली'],
+  ['l', 'liter', 'liters', 'litre', 'litres', 'லிட்டர்', 'लीटर'],
+  ['g', 'gm', 'gms', 'gram', 'grams', 'கிராம்', 'ग्राम'],
+  ['kg', 'kilo', 'kilogram', 'kilograms', 'கிலோ', 'किलो'],
+  ['oz', 'ounce', 'ounces'],
+  ['lb', 'lbs', 'pound', 'pounds'],
+  [
+    'sec',
+    'secs',
+    'second',
+    'seconds',
+    'நொடி',
+    'செகண்ட்',
+    'செகண்ட்ஸ்',
+    'सेकंड',
+  ],
+  [
+    'min',
+    'mins',
+    'minute',
+    'minutes',
+    'நிமிடம்',
+    'நிமிஷம்',
+    'மினிட்',
+    'மினிட்ஸ்',
+    'मिनट',
+  ],
+  ['hr', 'hrs', 'hour', 'hours', 'மணி', 'மணிநேரம்', 'घंटा', 'घंटे'],
+  ['celsius', 'fahrenheit'],
+];
 
 function extractWordTokens(text: string): Set<string> {
-  return new Set(text.toLowerCase().match(/\b[a-z]+\b/g) || []);
+  return new Set(text.toLowerCase().match(/[\p{L}\p{M}]+/gu) || []);
+}
+
+function extractNumberTokens(text: string): string[] {
+  const digits: string[] = Array.from(text.toLowerCase().match(/\d+(?:\.\d+|\/\d+)?/g) || []);
+  const expanded = new Set<string>(digits);
+  if (digits.includes('0.5')) expanded.add('1/2');
+  if (digits.includes('1/2')) expanded.add('0.5');
+  if (digits.includes('0.25')) expanded.add('1/4');
+  if (digits.includes('1/4')) expanded.add('0.25');
+
+  for (const word of extractWordTokens(text)) {
+    const mapped = SPOKEN_NUMBER_EQUIV[word];
+    if (mapped) {
+      for (const m of mapped) expanded.add(m);
+    }
+  }
+  return [...expanded];
+}
+
+function unitMatchesTranscript(
+  unit: string,
+  transcriptLower: string,
+  transcriptWords: Set<string>
+): boolean {
+  if (transcriptWords.has(unit)) return true;
+  for (const group of UNIT_SYNONYM_GROUPS) {
+    if (group.includes(unit)) {
+      return group.some((syn) => transcriptWords.has(syn) || transcriptLower.includes(syn));
+    }
+  }
+  return false;
 }
 
 function hasUnspokenMeasurement(
   phrase: string,
+  transcriptLower: string,
   transcriptNumbers: Set<string>,
   transcriptWords: Set<string>
 ): boolean {
-  const nums = extractNumberTokens(phrase);
-  if (nums.length > 0 && !nums.every((n) => transcriptNumbers.has(n))) {
+  const rawDigits = phrase.toLowerCase().match(/\d+(?:\.\d+|\/\d+)?/g) || [];
+  if (
+    rawDigits.length > 0 &&
+    !rawDigits.every((n) => {
+      if (transcriptNumbers.has(n)) return true;
+      if (n === '1/2' && transcriptNumbers.has('0.5')) return true;
+      if (n === '0.5' && transcriptNumbers.has('1/2')) return true;
+      return false;
+    })
+  ) {
     return true;
   }
 
@@ -409,11 +572,19 @@ function hasUnspokenMeasurement(
   const unitsInPhrase = [...words].filter((w) => MEASUREMENT_UNITS.has(w));
 
   if (writtenInPhrase.length > 0 && unitsInPhrase.length > 0) {
-    const allPresent =
-      writtenInPhrase.every((w) => transcriptWords.has(w)) &&
-      unitsInPhrase.every((u) => transcriptWords.has(u));
-    if (!allPresent) return true;
-  } else if (unitsInPhrase.length > 0 && !unitsInPhrase.every((u) => transcriptWords.has(u))) {
+    const numsMatch = writtenInPhrase.every(
+      (w) =>
+        transcriptWords.has(w) ||
+        (SPOKEN_NUMBER_EQUIV[w] || []).some((eq) => transcriptNumbers.has(eq))
+    );
+    const unitsMatch = unitsInPhrase.every((u) =>
+      unitMatchesTranscript(u, transcriptLower, transcriptWords)
+    );
+    if (!numsMatch || !unitsMatch) return true;
+  } else if (
+    unitsInPhrase.length > 0 &&
+    !unitsInPhrase.every((u) => unitMatchesTranscript(u, transcriptLower, transcriptWords))
+  ) {
     return true;
   }
 
@@ -424,6 +595,7 @@ export function auditStructuredRecipeDeterministically(
   recipe: StructuredRecipe,
   rawTranscript: string
 ): StructuredRecipe {
+  const transcriptLower = rawTranscript.toLowerCase();
   const transcriptNumbers = new Set(extractNumberTokens(rawTranscript));
   const transcriptWords = extractWordTokens(rawTranscript);
   const extraMissing: string[] = [];
@@ -432,7 +604,7 @@ export function auditStructuredRecipeDeterministically(
     let qty = (ing.spokenQuantity || 'not specified').trim();
     let isVague = ing.isVague;
 
-    if (hasUnspokenMeasurement(qty, transcriptNumbers, transcriptWords)) {
+    if (hasUnspokenMeasurement(qty, transcriptLower, transcriptNumbers, transcriptWords)) {
       extraMissing.push(`Exact quantity for ${ing.name} was not stated in the original audio.`);
       qty = 'not specified';
       isVague = true;
@@ -440,7 +612,8 @@ export function auditStructuredRecipeDeterministically(
 
     const qtyWords = extractWordTokens(qty);
     const hasNumber =
-      extractNumberTokens(qty).length > 0 || [...qtyWords].some((w) => WRITTEN_NUMBERS.has(w));
+      (qty.match(/\d+(?:\.\d+|\/\d+)?/g) || []).length > 0 ||
+      [...qtyWords].some((w) => WRITTEN_NUMBERS.has(w));
     if (VAGUE_REGEX.test(qty) || !hasNumber) {
       isVague = true;
     }
@@ -458,12 +631,15 @@ export function auditStructuredRecipeDeterministically(
   const auditedSteps = recipe.steps.map((step, idx) => {
     const stepNumber = idx + 1;
     let explicitTiming = step.explicitTiming;
-    if (explicitTiming && hasUnspokenMeasurement(explicitTiming, transcriptNumbers, transcriptWords)) {
+    if (
+      explicitTiming &&
+      hasUnspokenMeasurement(explicitTiming, transcriptLower, transcriptNumbers, transcriptWords)
+    ) {
       explicitTiming = null;
       extraMissing.push(`Exact timing for step ${stepNumber} was not stated in the original audio.`);
     }
 
-    const stepNums = extractNumberTokens(step.instruction);
+    const stepNums = step.instruction.match(/\d+(?:\.\d+|\/\d+)?/g) || [];
     if (stepNums.length > 0 && !stepNums.every((n) => transcriptNumbers.has(n))) {
       extraMissing.push(
         `Step ${stepNumber} references numeric details not found verbatim in the original audio.`
@@ -494,6 +670,9 @@ export function auditStructuredRecipeDeterministically(
     dishName: recipe.dishName.trim(),
     summary: recipe.summary.trim(),
     suggestedCategory: recipe.suggestedCategory ?? null,
+    servings: recipe.servings?.trim() || null,
+    prepTime: recipe.prepTime?.trim() || null,
+    cookTime: recipe.cookTime?.trim() || null,
     imagePrompt: recipe.imagePrompt?.trim() || null,
     ingredients: auditedIngredients,
     steps: auditedSteps,

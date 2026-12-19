@@ -59,6 +59,7 @@
     color: #111111 !important;
     font-size: 9.8pt !important;
     line-height: 1.38 !important;
+    overflow: visible !important;
   }
   .print-only {
     display: block !important;
@@ -69,6 +70,10 @@
     background: #ffffff !important;
     border-radius: 10px !important;
     padding: 11px 14px !important;
+    overflow: visible !important;
+    transform: none !important;
+    opacity: 1 !important;
+    backdrop-filter: none !important;
   }
   .print-masthead {
     display: grid !important;

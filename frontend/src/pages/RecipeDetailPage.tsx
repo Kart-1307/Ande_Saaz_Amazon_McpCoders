@@ -7,6 +7,7 @@ import {
   BookOpen,
   Check,
   Clock,
+  Download,
   Edit3,
   Eye,
   FileText,
@@ -37,6 +38,7 @@ import { AmbientKitchenBackdrop } from '../components/MotionPrimitives';
 import { ProvenancePanel } from '../components/ProvenancePanel';
 import { RecipeStatusBadge } from '../components/RecipeStatusBadge';
 import { VoicePreservationPlayer } from '../components/VoicePreservationPlayer';
+import { downloadRecipeCardPdf } from '../lib/recipeCardPdf';
 import {
   RECIPE_CATEGORIES,
   type Ingredient,
@@ -84,6 +86,8 @@ export function RecipeDetailPage() {
   const [archiveTab, setArchiveTab] = useState<'transcript' | 'audit' | 'glossary'>('transcript');
   const [activeHighlight, setActiveHighlight] = useState<string | null>(null);
   const [sharedCopied, setSharedCopied] = useState(false);
+  const [downloadingPdf, setDownloadingPdf] = useState(false);
+  const [downloadError, setDownloadError] = useState<string | null>(null);
   const [deleting, setDeleting] = useState(false);
   const [photoModalOpen, setPhotoModalOpen] = useState(false);
   const [cookModeOpen, setCookModeOpen] = useState(false);
@@ -232,6 +236,9 @@ export function RecipeDetailPage() {
           aiOrganizedNotes: existingStructured?.aiOrganizedNotes || [],
           missingInformation: editMissing.map((m) => m.trim()).filter(Boolean),
           suggestedCategory: existingStructured?.suggestedCategory ?? null,
+          servings: existingStructured?.servings ?? null,
+          prepTime: existingStructured?.prepTime ?? null,
+          cookTime: existingStructured?.cookTime ?? null,
           imagePrompt: existingStructured?.imagePrompt ?? null,
         },
       });
@@ -418,6 +425,35 @@ export function RecipeDetailPage() {
 
           <button
             type="button"
+            disabled={downloadingPdf || !record}
+            onClick={async () => {
+              if (!record) return;
+              try {
+                setDownloadingPdf(true);
+                setDownloadError(null);
+                await downloadRecipeCardPdf({
+                  record,
+                  dishTitle,
+                  imageUrl: catMeta.image,
+                  showBeginnerGuide,
+                  groundingPct,
+                });
+              } catch (err) {
+                setDownloadError(
+                  err instanceof Error ? err.message : 'Unable to export PDF recipe card.'
+                );
+              } finally {
+                setDownloadingPdf(false);
+              }
+            }}
+            className="inline-flex items-center gap-1.5 rounded-full border border-terracotta/35 bg-white px-3.5 py-2 text-xs font-bold text-terracotta-dark transition hover:bg-terracotta/10 disabled:opacity-50"
+          >
+            <Download className="h-3.5 w-3.5" />
+            {downloadingPdf ? 'Preparing PDF...' : 'Download Card'}
+          </button>
+
+          <button
+            type="button"
             onClick={() => window.print()}
             className="inline-flex items-center gap-1.5 rounded-full border border-clay bg-white px-3.5 py-2 text-xs font-bold text-tamarind hover:bg-parchment-deep"
           >
@@ -454,6 +490,12 @@ export function RecipeDetailPage() {
           </button>
         </div>
       </div>
+
+      {downloadError && (
+        <div className="no-print rounded-2xl border border-terracotta/30 bg-terracotta/10 px-4 py-2.5 text-xs font-semibold text-terracotta-dark">
+          {downloadError}
+        </div>
+      )}
 
       {/* Provenance & Pipeline Notice */}
       {record.isDemoTranscription ? (
@@ -771,6 +813,21 @@ export function RecipeDetailPage() {
                     <span className="rounded-full border border-clay/80 bg-parchment px-3 py-1">
                       {structured.steps.length} Steps
                     </span>
+                    {structured.servings && (
+                      <span className="rounded-full border border-clay/80 bg-parchment px-3 py-1">
+                        Serves: {structured.servings}
+                      </span>
+                    )}
+                    {structured.prepTime && (
+                      <span className="rounded-full border border-clay/80 bg-parchment px-3 py-1">
+                        Prep: {structured.prepTime}
+                      </span>
+                    )}
+                    {structured.cookTime && (
+                      <span className="rounded-full border border-clay/80 bg-parchment px-3 py-1">
+                        Cook: {structured.cookTime}
+                      </span>
+                    )}
                     <span className="rounded-full border border-cardamom/30 bg-cardamom-soft px-3 py-1 text-cardamom">
                       {groundingPct}% Spoken Grounded
                     </span>
@@ -1001,6 +1058,39 @@ export function RecipeDetailPage() {
                           </li>
                         ))}
                       </ul>
+                    </div>
+                  )}
+
+                  {structured.aiOrganizedNotes && structured.aiOrganizedNotes.length > 0 && (
+                    <div className="print-avoid-break mt-3 rounded-2xl border border-clay/80 bg-parchment/45 px-4 py-3">
+                      <div className="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-cardamom">
+                        <Info className="h-3.5 w-3.5 text-cardamom" />
+                        Organized Kitchen Notes
+                      </div>
+                      <ul className="mt-1.5 space-y-1">
+                        {structured.aiOrganizedNotes.map((note, idx) => (
+                          <li key={idx} className="text-[13px] leading-snug text-tamarind-muted">
+                            &bull; {note}
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+                  )}
+
+                  {mergedGlossary.length > 0 && (
+                    <div className="print-avoid-break mt-3 flex flex-wrap items-center gap-2 rounded-2xl border border-clay/70 bg-white/70 px-4 py-2.5 text-xs">
+                      <span className="inline-flex items-center gap-1 font-bold uppercase tracking-wider text-terracotta">
+                        <Languages className="h-3.5 w-3.5" />
+                        Terms:
+                      </span>
+                      {mergedGlossary.slice(0, 5).map((entry, idx) => (
+                        <span
+                          key={idx}
+                          className="rounded-full border border-clay/80 bg-parchment px-2.5 py-0.5 text-tamarind"
+                        >
+                          <strong>{entry.phrase}</strong> &rarr; {entry.meaning}
+                        </span>
+                      ))}
                     </div>
                   )}
                 </motion.section>
