@@ -182,9 +182,15 @@ export function ProcessingPage() {
   const isReady = record?.status === 'READY';
   const isLivePipeline = record ? record.isDemoTranscription === false : false;
   const noticeLower = (record?.transcriptionNotice || '').toLowerCase();
-  const isGeminiAi = Boolean(isLivePipeline && noticeLower.includes('gemini'));
+  const extractNoticeLower = (record?.extractionNotice || '').toLowerCase();
+  const isHybridFast = Boolean(
+    isLivePipeline && noticeLower.includes('gemini') && extractNoticeLower.includes('groq')
+  );
+  const isGeminiAi = Boolean(isLivePipeline && !isHybridFast && noticeLower.includes('gemini'));
   const isGroqAi = Boolean(
-    isLivePipeline && (noticeLower.includes('groq') || noticeLower.includes('whisper'))
+    isLivePipeline &&
+      !isHybridFast &&
+      (noticeLower.includes('groq') || noticeLower.includes('whisper'))
   );
 
   return (
@@ -198,7 +204,9 @@ export function ProcessingPage() {
           <div>
             <div className="inline-flex items-center gap-2 rounded-full bg-turmeric-soft px-3.5 py-1 text-xs font-bold uppercase tracking-wider text-terracotta-dark">
               <Info className="h-3.5 w-3.5" />
-              {isGroqAi
+              {isHybridFast
+                ? 'Live Pipeline · Gemini Audio + Groq Fast + AWS S3'
+                : isGroqAi
                 ? 'Live Pipeline · Groq Whisper + Groq AI + AWS S3'
                 : isGeminiAi
                 ? 'Live Pipeline · AWS S3 + Gemini Audio AI + DynamoDB'
@@ -212,10 +220,12 @@ export function ProcessingPage() {
                 : `Preparing ${record?.speakerName ? `${record.speakerName}’s` : 'your'} recipe...`}
             </h1>
             <p className="mt-1.5 text-sm text-tamarind-muted">
-              {isGroqAi
-                ? 'Audio is archived privately in Amazon S3, transcribed verbatim via Groq Whisper, and structured with Groq AI 2-pass audit.'
+              {isHybridFast
+                ? 'Audio is archived privately in Amazon S3, transcribed via Gemini Audio AI, structured with fast Groq LLM, and persisted in DynamoDB.'
+                : isGroqAi
+                ? 'Audio is archived privately in Amazon S3, transcribed verbatim via Groq Whisper, and structured with Groq AI.'
                 : isGeminiAi
-                ? 'Audio is archived privately in Amazon S3, transcribed & structured by Google Gemini 2-pass audit, and persisted in DynamoDB.'
+                ? 'Audio is archived privately in Amazon S3, transcribed & structured by Google Gemini, and persisted in DynamoDB.'
                 : isLivePipeline
                 ? 'Audio is archived in private Amazon S3, transcribed via Amazon Transcribe, and structured by Amazon Bedrock.'
                 : 'Audio archival is live; speech-to-text and AI structuring run in clearly labelled Demo mode (no live AI call yet).'}

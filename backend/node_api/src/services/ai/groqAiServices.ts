@@ -180,18 +180,22 @@ export class GroqExtractionService implements IRecipeExtractionService {
     ].join('\n');
 
     let audited: StructuredRecipe = pass1Parsed;
-    try {
-      const pass2Raw = await callGroqChat(AUDIT_SYSTEM_PROMPT, pass2Prompt);
-      audited = parseStructuredRecipeCandidate(JSON.parse(stripJsonFences(pass2Raw)));
-    } catch {
-      audited = pass1Parsed;
+    if (!env.fastSinglePass) {
+      try {
+        const pass2Raw = await callGroqChat(AUDIT_SYSTEM_PROMPT, pass2Prompt);
+        audited = parseStructuredRecipeCandidate(JSON.parse(stripJsonFences(pass2Raw)));
+      } catch {
+        audited = pass1Parsed;
+      }
     }
 
     const finalStructured = auditStructuredRecipeDeterministically(audited, request.transcript);
     return {
       structuredRecipe: finalStructured,
       isDemo: false,
-      notice: `Extracted via Groq (${env.groqModel}) with 2-pass anti-hallucination audit`,
+      notice: `Extracted via Groq (${env.groqModel}) with ${
+        env.fastSinglePass ? 'single-pass + deterministic audit' : '2-pass anti-hallucination audit'
+      }`,
     };
   }
 
@@ -206,9 +210,12 @@ export class GroqExtractionService implements IRecipeExtractionService {
     const mergedRaw = await callGroqChat(CLARIFICATION_SYSTEM_PROMPT, mergePrompt);
     const mergedDraft = parseStructuredRecipeCandidate(JSON.parse(stripJsonFences(mergedRaw)));
 
-    const auditPrompt = `Combined Spoken Transcripts:\n"""\n${combinedTranscript}\n"""\n\nUpdated StructuredRecipe JSON:\n${JSON.stringify(mergedDraft, null, 2)}\n\nAudit and return corrected StructuredRecipe JSON.`;
-    const auditedRaw = await callGroqChat(AUDIT_SYSTEM_PROMPT, auditPrompt);
-    const audited = parseStructuredRecipeCandidate(JSON.parse(stripJsonFences(auditedRaw)));
+    let audited = mergedDraft;
+    if (!env.fastSinglePass) {
+      const auditPrompt = `Combined Spoken Transcripts:\n"""\n${combinedTranscript}\n"""\n\nUpdated StructuredRecipe JSON:\n${JSON.stringify(mergedDraft, null, 2)}\n\nAudit and return corrected StructuredRecipe JSON.`;
+      const auditedRaw = await callGroqChat(AUDIT_SYSTEM_PROMPT, auditPrompt);
+      audited = parseStructuredRecipeCandidate(JSON.parse(stripJsonFences(auditedRaw)));
+    }
 
     return {
       structuredRecipe: auditStructuredRecipeDeterministically(audited, combinedTranscript),

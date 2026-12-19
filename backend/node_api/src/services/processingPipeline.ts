@@ -15,12 +15,15 @@ export function buildInitialStages(
   now: string | null = null,
   liveAi = resolveAiMode() === 'gemini' ||
     resolveAiMode() === 'groq' ||
+    resolveAiMode() === 'hybrid-fast' ||
     (resolveAiMode() === 'aws' && isS3Configured())
 ): ProcessingStageItem[] {
   const mode: 'real' | 'simulated_demo' = liveAi ? 'real' : 'simulated_demo';
   const aiMode = resolveAiMode();
+  const isHybrid = liveAi && aiMode === 'hybrid-fast';
   const isGemini = liveAi && aiMode === 'gemini';
   const isGroq = liveAi && aiMode === 'groq';
+  const useGroqExtraction = isGroq || (isHybrid && Boolean(env.groqApiKey));
   return [
     {
       key: 'AUDIO_UPLOADED',
@@ -34,13 +37,15 @@ export function buildInitialStages(
       key: 'TRANSCRIPTION_PENDING',
       label: isGroq
         ? 'Groq Whisper Transcription'
-        : isGemini
+        : isGemini || isHybrid
         ? 'Gemini Audio Transcription'
         : liveAi
         ? 'Amazon Transcribe'
         : 'Transcription pending',
       description: isGroq
         ? `Groq (${env.groqWhisperModel}) transcribing spoken audio verbatim.`
+        : isHybrid
+        ? `Gemini (${env.geminiAudioModel}) transcribing spoken audio verbatim.`
         : isGemini
         ? `Gemini (${env.geminiModel}) transcribing spoken audio verbatim.`
         : liveAi
@@ -52,16 +57,16 @@ export function buildInitialStages(
     },
     {
       key: 'EXTRACTION_PENDING',
-      label: isGroq
+      label: useGroqExtraction
         ? 'Groq Recipe Extraction'
-        : isGemini
+        : isGemini || isHybrid
         ? 'Gemini Recipe Extraction'
         : liveAi
         ? 'Amazon Bedrock Extraction'
         : 'Recipe extraction pending',
-      description: isGroq
+      description: useGroqExtraction
         ? `Groq (${env.groqModel}) structuring spoken ingredients & steps.`
-        : isGemini
+        : isGemini || isHybrid
         ? `Gemini (${env.geminiModel}) structuring spoken ingredients & steps.`
         : liveAi
         ? `Amazon Bedrock (${env.bedrockModelId}) structuring ingredients & steps.`
@@ -73,13 +78,14 @@ export function buildInitialStages(
     {
       key: 'VERIFICATION_PENDING',
       label: liveAi ? 'Anti-Hallucination Audit' : 'Recipe verification pending',
-      description: isGroq
-        ? 'Pass 2 Groq + deterministic audit verifying spoken quantities.'
-        : isGemini
-        ? 'Pass 2 Gemini + deterministic audit verifying spoken quantities.'
-        : liveAi
-        ? 'Pass 2 Bedrock + deterministic audit verifying spoken quantities.'
-        : 'Demo – Anti-hallucination check & missing-details audit.',
+      description:
+        isGroq || isGemini || isHybrid
+          ? env.fastSinglePass
+            ? 'Single-pass schema + deterministic audit verifying spoken quantities.'
+            : `Pass 2 ${useGroqExtraction ? 'Groq' : 'Gemini'} + deterministic audit verifying spoken quantities.`
+          : liveAi
+          ? 'Pass 2 Bedrock + deterministic audit verifying spoken quantities.'
+          : 'Demo – Anti-hallucination check & missing-details audit.',
       status: 'pending',
       executionMode: mode,
       updatedAt: null,
@@ -143,34 +149,47 @@ export class SimulatedProcessingPipeline {
     const initial = await this.repo.getRecipe(userId, recipeId);
     if (!initial) return null;
 
+    let currentRecord: RecipeRecord = initial;
+
     const advance = async (
       status: RecipeStatus,
       stageKey: ProcessingStageItem['key'],
       extra: Partial<RecipeRecord> = {}
     ) => {
-      const current = await this.repo.getRecipe(userId, recipeId);
-      if (!current) return null;
       const now = new Date().toISOString();
       const stages = updateStageList(
-        current.processingStages?.length ? current.processingStages : buildInitialStages(now),
+        currentRecord.processingStages?.length
+          ? currentRecord.processingStages
+          : buildInitialStages(now),
         stageKey,
         now
       );
-      return this.repo.updateRecipe(userId, recipeId, {
-        status,
-        processingStages: stages,
-        updatedAt: now,
-        ...extra,
-      });
+      const updated = await this.repo.updateRecipe(
+        userId,
+        recipeId,
+        {
+          status,
+          processingStages: stages,
+          updatedAt: now,
+          ...extra,
+        },
+        currentRecord
+      );
+      if (updated) {
+        currentRecord = updated;
+      }
+      return updated;
     };
 
     try {
       await advance('AUDIO_UPLOADED', 'AUDIO_UPLOADED');
-      await this.eventBridge.publish('RecipeAudioUploaded', {
-        recipeId,
-        userId,
-        audioS3Key: initial.audioS3Key,
-      });
+      void this.eventBridge
+        .publish('RecipeAudioUploaded', {
+          recipeId,
+          userId,
+          audioS3Key: initial.audioS3Key,
+        })
+        .catch(() => {});
 
       if (stepDelayMs > 0) await delay(stepDelayMs);
       await advance('TRANSCRIPTION_PENDING', 'TRANSCRIPTION_PENDING');
@@ -185,15 +204,17 @@ export class SimulatedProcessingPipeline {
         speakerName: initial.speakerName,
       });
 
-      await this.eventBridge.publish(
-        transcriptRes.isDemo ? 'RecipeDemoTranscriptionCompleted' : 'RecipeTranscriptionCompleted',
-        {
-          recipeId,
-          userId,
-          isDemo: transcriptRes.isDemo,
-          transcribeJobName: transcriptRes.transcribeJobName,
-        }
-      );
+      void this.eventBridge
+        .publish(
+          transcriptRes.isDemo ? 'RecipeDemoTranscriptionCompleted' : 'RecipeTranscriptionCompleted',
+          {
+            recipeId,
+            userId,
+            isDemo: transcriptRes.isDemo,
+            transcribeJobName: transcriptRes.transcribeJobName,
+          }
+        )
+        .catch(() => {});
 
       if (stepDelayMs > 0) await delay(stepDelayMs);
       await advance('EXTRACTION_PENDING', 'EXTRACTION_PENDING', {
@@ -228,28 +249,7 @@ export class SimulatedProcessingPipeline {
           ? extracted.structuredRecipe.suggestedCategory
           : initial.category;
 
-      let imageS3Key: string | null = initial.imageS3Key ?? null;
-      if (!imageS3Key && !transcriptRes.isDemo && !extracted.isDemo && this.imageService) {
-        try {
-          const generatedImage = await this.imageService.generateAndStoreRecipeImage({
-            userId,
-            recipeId,
-            dishName: finalTitle,
-            category: refinedCategory,
-            ingredients: extracted.structuredRecipe.ingredients.map((i) => i.name),
-            imagePrompt: extracted.structuredRecipe.imagePrompt,
-          });
-          if (generatedImage) {
-            imageS3Key = generatedImage.imageS3Key;
-          }
-        } catch (imgErr) {
-          logStructured('WARN', 'Recipe image generation skipped cleanly', {
-            recipeId,
-            userId,
-            error: imgErr instanceof Error ? imgErr.message : 'Image generation failed',
-          });
-        }
-      }
+      const imageS3Key: string | null = initial.imageS3Key ?? null;
 
       const readyRecord = await advance('READY', 'READY', {
         title: finalTitle,
@@ -266,11 +266,48 @@ export class SimulatedProcessingPipeline {
         errorMessage: null,
       });
 
-      await this.eventBridge.publish('RecipeReady', {
-        recipeId,
-        userId,
-        isDemo: transcriptRes.isDemo || extracted.isDemo,
-      });
+      // Generate and attach dish photograph asynchronously after READY so recipe creation completes immediately.
+      if (!imageS3Key && !transcriptRes.isDemo && !extracted.isDemo && this.imageService) {
+        const imageSvc = this.imageService;
+        const baseRecord = readyRecord || currentRecord;
+        void (async () => {
+          try {
+            const generatedImage = await imageSvc.generateAndStoreRecipeImage({
+              userId,
+              recipeId,
+              dishName: finalTitle,
+              category: refinedCategory,
+              ingredients: extracted.structuredRecipe.ingredients.map((i) => i.name),
+              imagePrompt: extracted.structuredRecipe.imagePrompt,
+            });
+            if (generatedImage) {
+              await this.repo.updateRecipe(
+                userId,
+                recipeId,
+                {
+                  imageS3Key: generatedImage.imageS3Key,
+                  updatedAt: new Date().toISOString(),
+                },
+                baseRecord
+              );
+            }
+          } catch (imgErr) {
+            logStructured('WARN', 'Background recipe image generation skipped cleanly', {
+              recipeId,
+              userId,
+              error: imgErr instanceof Error ? imgErr.message : 'Image generation failed',
+            });
+          }
+        })();
+      }
+
+      void this.eventBridge
+        .publish('RecipeReady', {
+          recipeId,
+          userId,
+          isDemo: transcriptRes.isDemo || extracted.isDemo,
+        })
+        .catch(() => {});
 
       await this.repo.logActivity({
         activityId: `act_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
@@ -280,6 +317,8 @@ export class SimulatedProcessingPipeline {
         title: finalTitle,
         detail: transcriptRes.isDemo
           ? `Audio archived (${initial.storageBackend}) & demo transcript/recipe prepared.`
+          : resolveAiMode() === 'hybrid-fast'
+          ? `Transcribed via Gemini (${env.geminiAudioModel}) & structured with ${env.groqApiKey ? `Groq (${env.groqModel})` : `Gemini (${env.geminiModel})`}.`
           : resolveAiMode() === 'groq'
           ? `Transcribed via Groq (${env.groqWhisperModel}) & structured with Groq (${env.groqModel}).`
           : resolveAiMode() === 'gemini'
@@ -292,11 +331,16 @@ export class SimulatedProcessingPipeline {
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Processing failed.';
       logStructured('ERROR', 'Pipeline failed', { recipeId, userId, error: msg });
-      return this.repo.updateRecipe(userId, recipeId, {
-        status: 'FAILED',
-        errorMessage: msg,
-        updatedAt: new Date().toISOString(),
-      });
+      return this.repo.updateRecipe(
+        userId,
+        recipeId,
+        {
+          status: 'FAILED',
+          errorMessage: msg,
+          updatedAt: new Date().toISOString(),
+        },
+        currentRecord
+      );
     }
   }
 }

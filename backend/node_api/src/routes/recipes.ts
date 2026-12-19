@@ -206,6 +206,7 @@ export function registerRoutes(app: Express, deps: ApiDependencies): void {
     const liveAi =
       aiMode === 'gemini' ||
       aiMode === 'groq' ||
+      aiMode === 'hybrid-fast' ||
       (aiMode === 'aws' && isS3Configured());
     res.json({
       ok: true,
@@ -416,6 +417,7 @@ export function registerRoutes(app: Express, deps: ApiDependencies): void {
     const liveMode =
       aiMode === 'gemini' ||
       aiMode === 'groq' ||
+      aiMode === 'hybrid-fast' ||
       (aiMode === 'aws' && isS3Configured());
     const record: RecipeRecord = {
       recipeId,
@@ -434,15 +436,25 @@ export function registerRoutes(app: Express, deps: ApiDependencies): void {
       storageBackend: storage.backendName,
       isDemoTranscription: !liveMode,
       transcriptionNotice:
-        liveMode && aiMode === 'gemini'
+        liveMode && aiMode === 'hybrid-fast'
+          ? `Pending Gemini Audio (${env.geminiAudioModel})`
+          : liveMode && aiMode === 'gemini'
           ? `Pending Gemini Audio (${env.geminiModel})`
+          : liveMode && aiMode === 'groq'
+          ? `Pending Groq Whisper (${env.groqWhisperModel})`
           : liveMode
           ? 'Pending Amazon Transcribe (Batch)'
           : 'Demo – Not Actually Transcribed',
       isDemoExtraction: !liveMode,
       extractionNotice:
-        liveMode && aiMode === 'gemini'
+        liveMode && aiMode === 'hybrid-fast'
+          ? env.groqApiKey
+            ? `Pending Groq Fast Extraction (${env.groqModel})`
+            : `Pending Gemini Fast Extraction (${env.geminiModel})`
+          : liveMode && aiMode === 'gemini'
           ? `Pending Gemini Extraction (${env.geminiModel})`
+          : liveMode && aiMode === 'groq'
+          ? `Pending Groq Extraction (${env.groqModel})`
           : liveMode
           ? `Pending Amazon Bedrock (${env.bedrockModelId})`
           : 'Demo – Simulated AI Extraction (Amazon Bedrock & Strands Agents Ready)',
@@ -514,15 +526,21 @@ export function registerRoutes(app: Express, deps: ApiDependencies): void {
     const liveMode =
       aiMode === 'gemini' ||
       aiMode === 'groq' ||
+      aiMode === 'hybrid-fast' ||
       (aiMode === 'aws' && isS3Configured());
-    await repo.updateRecipe(user.userId, recipeId, {
-      status: 'AUDIO_UPLOADED',
-      languageMode,
-      audioSizeBytes: objCheck.sizeBytes,
-      processingStages: buildInitialStages(now, liveMode),
-      errorMessage: null,
-      updatedAt: now,
-    });
+    await repo.updateRecipe(
+      user.userId,
+      recipeId,
+      {
+        status: 'AUDIO_UPLOADED',
+        languageMode,
+        audioSizeBytes: objCheck.sizeBytes,
+        processingStages: buildInitialStages(now, liveMode),
+        errorMessage: null,
+        updatedAt: now,
+      },
+      existing
+    );
 
     await repo.logActivity({
       activityId: generateId('act'),
@@ -531,7 +549,9 @@ export function registerRoutes(app: Express, deps: ApiDependencies): void {
       action: 'AUDIO_UPLOADED',
       title: existing.title || `${existing.speakerName}'s Recipe`,
       detail:
-        liveMode && aiMode === 'groq'
+        liveMode && aiMode === 'hybrid-fast'
+          ? `Audio uploaded to ${storage.backendName}. Starting Gemini Audio + ${env.groqApiKey ? 'Groq Fast' : 'Gemini Lite'} pipeline.`
+          : liveMode && aiMode === 'groq'
           ? `Audio uploaded to ${storage.backendName}. Starting Groq Whisper + LLM pipeline.`
           : liveMode && aiMode === 'gemini'
           ? `Audio uploaded to ${storage.backendName}. Starting Gemini multimodal pipeline.`
@@ -550,7 +570,9 @@ export function registerRoutes(app: Express, deps: ApiDependencies): void {
 
     logStructured(
       'INFO',
-      liveMode && aiMode === 'gemini'
+      liveMode && aiMode === 'hybrid-fast'
+        ? 'Started Hybrid Fast Gemini + Groq pipeline'
+        : liveMode && aiMode === 'gemini'
         ? 'Started Gemini + AWS recipe pipeline'
         : liveMode
         ? 'Started live AWS recipe pipeline'
@@ -801,6 +823,7 @@ export function registerRoutes(app: Express, deps: ApiDependencies): void {
     const useLive =
       aiMode === 'gemini' ||
       aiMode === 'groq' ||
+      aiMode === 'hybrid-fast' ||
       (aiMode === 'aws' && isS3Configured());
     const clarifyTranscriptResult = useLive
       ? await transcription.transcribe({
@@ -854,8 +877,12 @@ export function registerRoutes(app: Express, deps: ApiDependencies): void {
       action: 'CLARIFICATION_ADDED',
       title: existing.title || 'Recipe Clarification',
       detail: clarifyTranscriptResult
-        ? aiMode === 'gemini'
+        ? aiMode === 'hybrid-fast'
+          ? `Transcribed & merged follow-up clarification via Gemini (${env.geminiAudioModel}) + ${env.groqApiKey ? `Groq (${env.groqModel})` : `Gemini (${env.geminiModel})`}.`
+          : aiMode === 'gemini'
           ? `Transcribed & merged follow-up clarification via Gemini (${env.geminiModel}).`
+          : aiMode === 'groq'
+          ? `Transcribed & merged follow-up clarification via Groq (${env.groqModel}).`
           : 'Transcribed & merged follow-up clarification via Amazon Transcribe + Bedrock.'
         : 'Recorded follow-up clarification note (Simulated Demo merge).',
       createdAt: now,

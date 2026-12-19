@@ -62,7 +62,12 @@ export class GeminiTranscriptionService implements ITranscriptionService {
       .join(' ');
 
     const transcript = (
-      await generateAudioPromptWithGemini(audioBuffer, request.audioMimeType, prompt)
+      await generateAudioPromptWithGemini(
+        audioBuffer,
+        request.audioMimeType,
+        prompt,
+        env.geminiAudioModel
+      )
     ).trim();
 
     if (!transcript) {
@@ -72,8 +77,8 @@ export class GeminiTranscriptionService implements ITranscriptionService {
     return {
       transcript,
       isDemo: false,
-      notice: `Transcribed via Gemini Multimodal Audio (${env.geminiModel})`,
-      providerLabel: `Google Gemini (${env.geminiModel})`,
+      notice: `Transcribed via Gemini Multimodal Audio (${env.geminiAudioModel})`,
+      providerLabel: `Google Gemini (${env.geminiAudioModel})`,
       detectedLanguage: request.languageMode,
       sampleKey: 'gemini-audio',
     };
@@ -108,13 +113,18 @@ export class GeminiExtractionService implements IRecipeExtractionService {
     const pass1Prompt = `${context}\n\nRaw Spoken Transcript:\n"""\n${request.transcript.trim()}\n"""\n\nExtract the StructuredRecipe JSON strictly following all anti-hallucination rules.`;
     const draft = await this.invokeJson(EXTRACTION_SYSTEM_PROMPT, pass1Prompt);
 
-    const pass2Prompt = `Original Spoken Transcript:\n"""\n${request.transcript.trim()}\n"""\n\nDraft StructuredRecipe JSON:\n${JSON.stringify(draft, null, 2)}\n\nAudit and return corrected StructuredRecipe JSON.`;
-    const audited = await this.invokeJson(AUDIT_SYSTEM_PROMPT, pass2Prompt);
+    let audited = draft;
+    if (!env.fastSinglePass) {
+      const pass2Prompt = `Original Spoken Transcript:\n"""\n${request.transcript.trim()}\n"""\n\nDraft StructuredRecipe JSON:\n${JSON.stringify(draft, null, 2)}\n\nAudit and return corrected StructuredRecipe JSON.`;
+      audited = await this.invokeJson(AUDIT_SYSTEM_PROMPT, pass2Prompt);
+    }
 
     return {
       structuredRecipe: auditStructuredRecipeDeterministically(audited, request.transcript),
       isDemo: false,
-      notice: `Extracted & audited via Gemini (${env.geminiModel})`,
+      notice: `Extracted & audited via Gemini (${env.geminiModel}) (${
+        env.fastSinglePass ? 'single-pass + deterministic audit' : '2-pass audit'
+      })`,
     };
   }
 
@@ -128,8 +138,11 @@ export class GeminiExtractionService implements IRecipeExtractionService {
     const mergePrompt = `Language Mode: ${options?.languageMode || 'en-IN'}\n\nExisting StructuredRecipe JSON:\n${JSON.stringify(existing, null, 2)}\n\nFollow-Up Spoken Clarification:\n"""\n${clarificationTranscript.trim()}\n"""\n\nMerge into StructuredRecipe JSON.`;
     const mergedDraft = await this.invokeJson(CLARIFICATION_SYSTEM_PROMPT, mergePrompt);
 
-    const auditPrompt = `Combined Spoken Transcripts:\n"""\n${combinedTranscript}\n"""\n\nUpdated StructuredRecipe JSON:\n${JSON.stringify(mergedDraft, null, 2)}\n\nAudit and return corrected StructuredRecipe JSON.`;
-    const audited = await this.invokeJson(AUDIT_SYSTEM_PROMPT, auditPrompt);
+    let audited = mergedDraft;
+    if (!env.fastSinglePass) {
+      const auditPrompt = `Combined Spoken Transcripts:\n"""\n${combinedTranscript}\n"""\n\nUpdated StructuredRecipe JSON:\n${JSON.stringify(mergedDraft, null, 2)}\n\nAudit and return corrected StructuredRecipe JSON.`;
+      audited = await this.invokeJson(AUDIT_SYSTEM_PROMPT, auditPrompt);
+    }
 
     return {
       structuredRecipe: auditStructuredRecipeDeterministically(audited, combinedTranscript),

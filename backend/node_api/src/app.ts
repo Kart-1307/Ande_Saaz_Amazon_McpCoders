@@ -42,7 +42,7 @@ export function createDefaultDependencies(): ApiDependencies {
       ? new AwsTranscribeService()
       : aiMode === 'groq'
       ? new GroqTranscriptionService(storage)
-      : aiMode === 'gemini'
+      : aiMode === 'gemini' || aiMode === 'hybrid-fast'
       ? new GeminiTranscriptionService(storage)
       : new SimulatedTranscriptionService();
   const extraction =
@@ -50,6 +50,10 @@ export function createDefaultDependencies(): ApiDependencies {
       ? new BedrockExtractionService()
       : aiMode === 'groq'
       ? new GroqExtractionService()
+      : aiMode === 'hybrid-fast'
+      ? env.groqApiKey
+        ? new GroqExtractionService()
+        : new GeminiExtractionService()
       : aiMode === 'gemini'
       ? new GeminiExtractionService()
       : new SimulatedStrandsExtractionService();

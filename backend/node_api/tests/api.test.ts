@@ -6,7 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import test from 'node:test';
-import { env } from '../src/config/env.js';
+import { env, resolveAiMode } from '../src/config/env.js';
 import { createApp } from '../src/app.js';
 import {
   auditStructuredRecipeDeterministically,
@@ -19,9 +19,11 @@ import {
   GeminiExtractionService,
   GeminiTranscriptionService,
 } from '../src/services/ai/geminiAiServices.js';
+import { GroqExtractionService } from '../src/services/ai/groqAiServices.js';
 import { SqliteRecipeRepository } from '../src/services/db/sqliteRecipeRepo.js';
 import { EventBridgeService } from '../src/services/events/eventBridgeService.js';
 import { RecipeImageService } from '../src/services/images/recipeImageService.js';
+import { SimulatedProcessingPipeline } from '../src/services/processingPipeline.js';
 import { LocalAudioStorageService } from '../src/services/storage/localStorage.js';
 
 function signTestJwt(userId: number, secret: string): string {
@@ -413,11 +415,13 @@ test('GeminiTranscriptionService reads audio bytes from storage, calls Gemini in
 
 test('GeminiExtractionService performs 2-pass extraction, deterministic audit, and clarification merge', async () => {
   const prevGeminiKey = env.geminiApiKey;
+  const prevFastSinglePass = env.fastSinglePass;
   const prevFetch = globalThis.fetch;
   const extractor = new GeminiExtractionService();
 
   try {
     env.geminiApiKey = 'test-gemini-key';
+    env.fastSinglePass = false;
     let callCount = 0;
 
     globalThis.fetch = (async () => {
@@ -547,6 +551,7 @@ test('GeminiExtractionService performs 2-pass extraction, deterministic audit, a
     assert.equal(merged.structuredRecipe.steps[0].explicitTiming, '10 minutes');
   } finally {
     env.geminiApiKey = prevGeminiKey;
+    env.fastSinglePass = prevFastSinglePass;
     globalThis.fetch = prevFetch;
   }
 });
@@ -685,6 +690,206 @@ test('RecipeImageService cascades from Gemini 429 to Pollinations and stores dis
   } finally {
     env.geminiApiKey = prevKey;
     globalThis.fetch = prevFetch;
+    fs.rmSync(tempDir, { recursive: true, force: true });
+  }
+});
+
+test('resolveAiMode supports hybrid-fast when Gemini and Groq keys are configured', () => {
+  const prev = {
+    aiMode: env.aiMode,
+    simulateAiPipeline: env.simulateAiPipeline,
+    geminiApiKey: env.geminiApiKey,
+    groqApiKey: env.groqApiKey,
+  };
+
+  try {
+    env.simulateAiPipeline = false;
+    env.aiMode = 'hybrid-fast';
+    env.geminiApiKey = 'gem-test';
+    env.groqApiKey = 'groq-test';
+    assert.equal(resolveAiMode(), 'hybrid-fast');
+
+    env.aiMode = 'hybrid';
+    assert.equal(resolveAiMode(), 'hybrid-fast');
+  } finally {
+    env.aiMode = prev.aiMode;
+    env.simulateAiPipeline = prev.simulateAiPipeline;
+    env.geminiApiKey = prev.geminiApiKey;
+    env.groqApiKey = prev.groqApiKey;
+  }
+});
+
+test('fastSinglePass runs single LLM call + deterministic audit for Gemini and Groq', async () => {
+  const prev = {
+    fastSinglePass: env.fastSinglePass,
+    geminiApiKey: env.geminiApiKey,
+    groqApiKey: env.groqApiKey,
+    fetch: globalThis.fetch,
+  };
+
+  const sampleStructured = {
+    dishName: 'Pepper Rasam',
+    summary: 'Quick spiced tomato pepper rasam.',
+    ingredients: [
+      {
+        name: 'Black pepper',
+        group: 'Tempering & Spice',
+        spokenQuantity: 'konjam',
+        beginnerEstimate: '1 tsp',
+        isVague: true,
+      },
+    ],
+    steps: [{ stepNumber: 1, instruction: 'Crush pepper and simmer with tamarind water.' }],
+  };
+
+  try {
+    env.fastSinglePass = true;
+    env.geminiApiKey = 'gem-key';
+    env.groqApiKey = 'groq-key';
+
+    let geminiCalls = 0;
+    globalThis.fetch = (async () => {
+      geminiCalls += 1;
+      return new Response(
+        JSON.stringify({
+          candidates: [{ content: { parts: [{ text: JSON.stringify(sampleStructured) }] } }],
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      );
+    }) as typeof fetch;
+
+    const geminiOut = await new GeminiExtractionService().extract({
+      transcript: 'Take konjam black pepper and tamarind water.',
+      speakerName: 'Paati',
+      languageMode: 'en-IN',
+      category: 'Curries & Gravies',
+    });
+    assert.equal(geminiCalls, 1);
+    assert.equal(geminiOut.structuredRecipe.dishName, 'Pepper Rasam');
+    assert.match(geminiOut.notice, /Single-Pass/i);
+
+    let groqCalls = 0;
+    globalThis.fetch = (async () => {
+      groqCalls += 1;
+      return new Response(
+        JSON.stringify({
+          choices: [{ message: { content: JSON.stringify(sampleStructured) } }],
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      );
+    }) as typeof fetch;
+
+    const groqOut = await new GroqExtractionService().extract({
+      transcript: 'Take konjam black pepper and tamarind water.',
+      speakerName: 'Paati',
+      languageMode: 'en-IN',
+      category: 'Curries & Gravies',
+    });
+    assert.equal(groqCalls, 1);
+    assert.equal(groqOut.structuredRecipe.dishName, 'Pepper Rasam');
+    assert.match(groqOut.notice, /Single-Pass/i);
+  } finally {
+    env.fastSinglePass = prev.fastSinglePass;
+    env.geminiApiKey = prev.geminiApiKey;
+    env.groqApiKey = prev.groqApiKey;
+    globalThis.fetch = prev.fetch;
+  }
+});
+
+test('SimulatedProcessingPipeline marks recipe READY before background image finishes', async () => {
+  const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'andaaz-se-fastpipe-'));
+  const dbPath = path.join(tempDir, 'fastpipe.db');
+  const repo = new SqliteRecipeRepository(dbPath);
+  const now = new Date().toISOString();
+  const prevSimulate = env.simulateAiPipeline;
+
+  try {
+    env.simulateAiPipeline = true;
+    await repo.createRecipe({
+      recipeId: 'rec_fast_1',
+      userId: 9,
+      familyId: 'fam-9',
+      status: 'AUDIO_UPLOADED',
+      processingStages: [],
+      title: 'Quick Noodle',
+      speakerName: 'Amma',
+      category: 'Quick Breakfast & Tiffin',
+      languageMode: 'en-IN',
+      audioS3Key: 'raw-audio/user-9/rec_fast_1.webm',
+      audioMimeType: 'audio/webm',
+      audioFileName: 'noodle.webm',
+      audioSizeBytes: 1024,
+      storageBackend: 'local-signed-vault',
+      isDemoTranscription: false,
+      transcriptionNotice: 'Live',
+      isDemoExtraction: false,
+      extractionNotice: 'Live',
+      rawTranscript: null,
+      structuredRecipe: null,
+      clarificationHistory: [],
+      errorMessage: null,
+      createdAt: now,
+      updatedAt: now,
+    });
+
+    let resolveImage: ((val: { imageS3Key: string; providerLabel: string }) => void) | null = null;
+    const delayedImageService = {
+      generateAndStoreRecipeImage: () =>
+        new Promise<{ imageS3Key: string; providerLabel: string }>((resolve) => {
+          resolveImage = resolve;
+        }),
+    };
+
+    const liveTranscription = {
+      transcribe: async () => ({
+        transcript: 'Boil noodles with carrot and spices for 3 minutes.',
+        isDemo: false,
+        notice: 'Gemini Audio',
+        providerLabel: 'Gemini Audio',
+        detectedLanguage: 'en-IN',
+      }),
+    };
+    const liveExtraction = {
+      extract: async () => ({
+        structuredRecipe: parseStructuredRecipeCandidate({
+          dishName: 'Quick Masala Noodles',
+          summary: 'Fast spiced noodles.',
+          ingredients: [{ name: 'Noodles', spokenQuantity: '1 pack', isVague: false }],
+          steps: [{ stepNumber: 1, instruction: 'Boil and toss.' }],
+        }),
+        isDemo: false,
+        notice: 'Groq Single-Pass',
+        providerLabel: 'Groq Fast',
+      }),
+      mergeClarification: async (existing: ReturnType<typeof parseStructuredRecipeCandidate>) => ({
+        structuredRecipe: existing,
+        isDemo: false,
+        notice: 'Merged',
+        providerLabel: 'Groq Fast',
+      }),
+    };
+
+    const pipeline = new SimulatedProcessingPipeline(
+      repo,
+      liveTranscription,
+      liveExtraction,
+      new EventBridgeService(),
+      delayedImageService as unknown as RecipeImageService
+    );
+
+    const ready = await pipeline.run(9, 'rec_fast_1', 0);
+    assert.ok(ready);
+    assert.equal(ready.status, 'READY');
+    assert.equal(ready.imageS3Key ?? null, null);
+    assert.ok(resolveImage);
+
+    resolveImage!({ imageS3Key: 'recipe-images/user-9/rec_fast_1.jpg', providerLabel: 'Test' });
+    await new Promise((r) => setTimeout(r, 30));
+
+    const updatedAfterImg = await repo.getRecipe(9, 'rec_fast_1');
+    assert.equal(updatedAfterImg?.imageS3Key, 'recipe-images/user-9/rec_fast_1.jpg');
+  } finally {
+    env.simulateAiPipeline = prevSimulate;
     fs.rmSync(tempDir, { recursive: true, force: true });
   }
 });

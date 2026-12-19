@@ -16,7 +16,8 @@ export interface RecipeRepository {
   updateRecipe(
     userId: number,
     recipeId: string,
-    patch: Partial<RecipeRecord>
+    patch: Partial<RecipeRecord>,
+    existingRecord?: RecipeRecord
   ): Promise<RecipeRecord | null>;
   listRecipes(filter: ListRecipesFilter): Promise<RecipeSummary[]>;
   deleteRecipe(userId: number, recipeId: string): Promise<boolean>;
