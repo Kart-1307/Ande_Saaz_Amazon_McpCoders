@@ -16,7 +16,7 @@ import {
   X,
 } from 'lucide-react';
 import { deleteRecipe, listRecipes, updateRecipe } from '../api/client';
-import { getRecipeVisual } from '../components/CategoryVisual';
+import { DishCoverVisual, getRecipeVisual } from '../components/CategoryVisual';
 import { AmbientKitchenBackdrop, TiltCard } from '../components/MotionPrimitives';
 import { RecipeStatusBadge } from '../components/RecipeStatusBadge';
 import { RecipeCardSkeletonGrid } from '../components/SkeletonCards';
@@ -356,9 +356,11 @@ export function LibraryPage() {
                       className="group flex h-full flex-col overflow-hidden rounded-[26px] border border-clay bg-[#FFFDF8] shadow-warm transition-shadow hover:border-terracotta/50 hover:shadow-xl"
                     >
                       <Link to={targetRoute} className="relative block h-44 overflow-hidden sm:h-48">
-                        <img
+                        <DishCoverVisual
                           src={meta.image}
                           alt={item.title || item.category}
+                          category={item.category}
+                          accent={meta.accent}
                           className="h-full w-full object-cover transition-transform duration-500 group-hover:scale-105"
                         />
                         <div className="pointer-events-none absolute inset-x-0 bottom-0 h-16 bg-gradient-to-t from-tamarind/65 to-transparent" />

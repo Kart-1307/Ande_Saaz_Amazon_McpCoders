@@ -906,7 +906,7 @@ test('SimulatedProcessingPipeline attaches fast dish images atomically and respe
   }
 });
 
-test('RecipeImageService skips mismatched dosa thumbnails when fetching Sambhar photo', async () => {
+test('RecipeImageService relies strictly on real-time AI image generation (no Wikimedia fallback)', async () => {
   const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'andaaz-se-sambar-img-'));
   const storage = new LocalAudioStorageService(tempDir);
   const imageSvc = new RecipeImageService(storage);
@@ -915,32 +915,20 @@ test('RecipeImageService skips mismatched dosa thumbnails when fetching Sambhar 
 
   try {
     env.geminiApiKey = '';
+    let pollinationsAttempt = 0;
+    let calledWikipedia = false;
     const fakeJpeg = Buffer.alloc(4096, 0xdd);
+
     globalThis.fetch = (async (input: RequestInfo | URL) => {
       const url = String(input);
+      if (url.includes('wikipedia.org')) {
+        calledWikipedia = true;
+      }
       if (url.includes('image.pollinations.ai')) {
-        return new Response(null, { status: 503 });
-      }
-      if (url.includes('en.wikipedia.org/w/api.php')) {
-        return new Response(
-          JSON.stringify({
-            query: {
-              pages: {
-                '1': {
-                  title: 'Masala Dosa with Sambar',
-                  thumbnail: { source: 'https://upload.wikimedia.org/masala_dosa.jpg' },
-                },
-                '2': {
-                  title: 'Sambar (dish)',
-                  thumbnail: { source: 'https://upload.wikimedia.org/sambar_stew.jpg' },
-                },
-              },
-            },
-          }),
-          { status: 200, headers: { 'Content-Type': 'application/json' } }
-        );
-      }
-      if (url === 'https://upload.wikimedia.org/sambar_stew.jpg') {
+        pollinationsAttempt += 1;
+        if (pollinationsAttempt === 1) {
+          return new Response(null, { status: 503 });
+        }
         return new Response(fakeJpeg, {
           status: 200,
           headers: { 'Content-Type': 'image/jpeg' },
@@ -956,8 +944,10 @@ test('RecipeImageService skips mismatched dosa thumbnails when fetching Sambhar 
       ingredients: ['Toor dal', 'Tamarind', 'Drumstick'],
     });
 
+    assert.equal(calledWikipedia, false);
+    assert.equal(pollinationsAttempt, 2);
     assert.ok(stored);
-    assert.equal(stored.providerLabel, 'Wikimedia Commons Food Photo');
+    assert.equal(stored.providerLabel, 'Pollinations FLUX');
     assert.equal(stored.imageS3Key, 'recipe-images/user-5/rec_sambar_1.jpg');
   } finally {
     env.geminiApiKey = prevKey;

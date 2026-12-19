@@ -15,7 +15,7 @@ import {
 } from 'lucide-react';
 import { checkApiHealth, getDashboardSummary } from '../api/client';
 import { useAuth } from '../auth';
-import { getCategoryMeta, getRecipeVisual } from '../components/CategoryVisual';
+import { DishCoverVisual, getCategoryMeta, getRecipeVisual } from '../components/CategoryVisual';
 import {
   AmbientKitchenBackdrop,
   AnimatedCounter,
@@ -313,12 +313,10 @@ export function DashboardPage() {
                     className="group flex items-center justify-between rounded-2xl border border-clay/80 bg-parchment/60 p-3.5 transition hover:border-terracotta/50 hover:bg-white hover:shadow-md"
                   >
                     <div className="flex items-center gap-3">
-                      <div className="h-12 w-12 overflow-hidden rounded-xl">
-                        <img
-                          src={meta.image}
-                          alt={category}
-                          className="h-full w-full object-cover transition-transform duration-500 group-hover:scale-110"
-                        />
+                      <div
+                        className={`flex h-12 w-12 items-center justify-center overflow-hidden rounded-xl border border-clay/70 bg-gradient-to-br ${meta.accent} text-terracotta transition-transform duration-300 group-hover:scale-105`}
+                      >
+                        <UtensilsCrossed className="h-5 w-5" />
                       </div>
                       <div>
                         <p className="text-sm font-bold text-tamarind group-hover:text-terracotta">
@@ -466,9 +464,11 @@ export function DashboardPage() {
                   >
                     <Link to={target} className="group flex h-full flex-col">
                       <div className="relative h-40 overflow-hidden sm:h-44">
-                        <img
+                        <DishCoverVisual
                           src={meta.image}
                           alt={item.title || item.category}
+                          category={item.category}
+                          accent={meta.accent}
                           className="h-full w-full object-cover transition-transform duration-500 group-hover:scale-105"
                         />
                         <div className="pointer-events-none absolute inset-x-0 bottom-0 h-14 bg-gradient-to-t from-tamarind/60 to-transparent" />

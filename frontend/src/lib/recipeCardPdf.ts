@@ -5,7 +5,7 @@ import type { Ingredient, RecipeRecord } from '../types/recipe';
 interface PdfExportOptions {
   record: RecipeRecord;
   dishTitle: string;
-  imageUrl: string;
+  imageUrl: string | null;
   showBeginnerGuide: boolean;
   groundingPct: number;
 }
@@ -48,10 +48,9 @@ async function fetchAsDataUrl(url: string): Promise<string | null> {
   }
 }
 
-async function resolveSafeImageDataUrl(primaryUrl: string): Promise<string | null> {
-  const primary = await fetchAsDataUrl(primaryUrl);
-  if (primary) return primary;
-  return fetchAsDataUrl('/dishes/sambar.jpg');
+async function resolveSafeImageDataUrl(primaryUrl: string | null): Promise<string | null> {
+  if (!primaryUrl) return null;
+  return fetchAsDataUrl(primaryUrl);
 }
 
 function groupIngredients(ingredients: Ingredient[]): Array<{ group: string; items: Ingredient[] }> {

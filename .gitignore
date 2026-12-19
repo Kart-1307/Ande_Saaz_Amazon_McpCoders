@@ -31,6 +31,12 @@ htmlcov/
 .aws-sam/
 samconfig.toml
 
+# Local DBs, Uploads & Pre-stored Dish Media (keep real-time/S3 only)
+data/
+*.db
+*.sqlite*
+frontend/public/dishes/
+
 # Logs
 *.log
 npm-debug.log*

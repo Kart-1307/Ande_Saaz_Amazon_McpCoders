@@ -31,7 +31,7 @@ import {
   getRecipe,
   updateRecipe,
 } from '../api/client';
-import { getRecipeVisual } from '../components/CategoryVisual';
+import { DishCoverVisual, getRecipeVisual } from '../components/CategoryVisual';
 import { CookModeModal } from '../components/CookModeModal';
 import { AmbientKitchenBackdrop } from '../components/MotionPrimitives';
 import { ProvenancePanel } from '../components/ProvenancePanel';
@@ -808,19 +808,24 @@ export function RecipeDetailPage() {
 
               <button
                 type="button"
-                onClick={() => setPhotoModalOpen(true)}
-                className="print-masthead-photo group relative aspect-[3/2] min-h-[220px] w-full overflow-hidden rounded-2xl border border-clay bg-parchment text-left sm:min-h-[260px]"
-                aria-label={`View full ${dishTitle} photo`}
+                disabled={!catMeta.image}
+                onClick={() => catMeta.image && setPhotoModalOpen(true)}
+                className="print-masthead-photo group relative aspect-[3/2] min-h-[220px] w-full overflow-hidden rounded-2xl border border-clay bg-parchment text-left disabled:cursor-default sm:min-h-[260px]"
+                aria-label={catMeta.image ? `View full ${dishTitle} photo` : dishTitle}
               >
-                <img
+                <DishCoverVisual
                   src={catMeta.image}
                   alt={dishTitle}
+                  category={record.category}
+                  accent={catMeta.accent}
                   className="h-full w-full object-cover transition-transform duration-500 group-hover:scale-105"
                 />
-                <span className="no-print absolute bottom-2.5 right-2.5 inline-flex items-center gap-1 rounded-full bg-tamarind/80 px-2.5 py-1 text-[10px] font-semibold text-white opacity-90 backdrop-blur transition group-hover:opacity-100">
-                  <Maximize2 className="h-3 w-3" />
-                  Zoom
-                </span>
+                {catMeta.image && (
+                  <span className="no-print absolute bottom-2.5 right-2.5 inline-flex items-center gap-1 rounded-full bg-tamarind/80 px-2.5 py-1 text-[10px] font-semibold text-white opacity-90 backdrop-blur transition group-hover:opacity-100">
+                    <Maximize2 className="h-3 w-3" />
+                    Zoom
+                  </span>
+                )}
               </button>
             </div>
           </motion.header>
@@ -1221,7 +1226,7 @@ export function RecipeDetailPage() {
       )}
 
       {/* Dish Photo Lightbox */}
-      {photoModalOpen && (
+      {photoModalOpen && catMeta.image && (
         <div
           className="no-print fixed inset-0 z-50 flex items-center justify-center bg-tamarind/80 p-4 backdrop-blur-sm"
           onClick={() => setPhotoModalOpen(false)}
