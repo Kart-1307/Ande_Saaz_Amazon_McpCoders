@@ -139,7 +139,7 @@ export class SimulatedProcessingPipeline {
     private readonly extraction: IRecipeExtractionService,
     private readonly eventBridge: EventBridgeService,
     private readonly imageService?: IRecipeImageService,
-    private readonly imageWaitTimeoutMs = 15000
+    private readonly imageWaitTimeoutMs = 14000
   ) { }
 
   async run(

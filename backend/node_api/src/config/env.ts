@@ -52,7 +52,11 @@ export const env = {
     'gemini-3.5-flash-lite'
   ).trim(),
   geminiImageModel: (process.env.GEMINI_IMAGE_MODEL || 'gemini-2.5-flash-image').trim(),
+  geminiImageEnabled: process.env.GEMINI_IMAGE_ENABLED === 'true',
   hfApiToken: (process.env.HF_API_TOKEN || '').trim(),
+  hfImageModel: (
+    process.env.HF_IMAGE_MODEL || 'black-forest-labs/FLUX.1-schnell'
+  ).trim(),
   groqApiKey: (
     process.env.GROQ_API_KEY ||
     ((process.env.GEMINI_API_KEY || '').trim().startsWith('gsk_')

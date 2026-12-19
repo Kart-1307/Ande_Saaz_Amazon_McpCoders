@@ -650,22 +650,38 @@ test('parseStructuredRecipeCandidate preserves ingredient group and imagePrompt'
   assert.match(parsed.imagePrompt || '', /congee/i);
 });
 
-test('RecipeImageService cascades from Gemini 429 to Pollinations and stores dish image', async () => {
+test('RecipeImageService skips Gemini Image on free tier and generates via Hugging Face FLUX without Pollinations', async () => {
   const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'andaaz-se-img-'));
   const storage = new LocalAudioStorageService(tempDir);
   const imageSvc = new RecipeImageService(storage);
-  const prevKey = env.geminiApiKey;
-  const prevFetch = globalThis.fetch;
+  const prev = {
+    geminiKey: env.geminiApiKey,
+    geminiImgEnabled: env.geminiImageEnabled,
+    hfToken: env.hfApiToken,
+    hfModel: env.hfImageModel,
+    fetch: globalThis.fetch,
+  };
 
   try {
-    env.geminiApiKey = 'test-key';
+    env.geminiApiKey = 'free-tier-key';
+    env.geminiImageEnabled = false;
+    env.hfApiToken = 'hf_test_token';
+    env.hfImageModel = 'black-forest-labs/FLUX.1-schnell';
+
     const fakeJpeg = Buffer.alloc(4096, 0xff);
+    let calledGemini = false;
+    let calledPollinations = false;
+    const hfModelsCalled: string[] = [];
+
     globalThis.fetch = (async (input: RequestInfo | URL) => {
       const url = String(input);
-      if (url.includes('generativelanguage.googleapis.com')) {
-        return new Response(JSON.stringify({ error: { code: 429 } }), { status: 429 });
-      }
-      if (url.includes('image.pollinations.ai')) {
+      if (url.includes('generativelanguage.googleapis.com')) calledGemini = true;
+      if (url.includes('pollinations.ai')) calledPollinations = true;
+      if (url.includes('router.huggingface.co')) {
+        hfModelsCalled.push(url);
+        if (url.includes('FLUX.1-schnell')) {
+          return new Response(null, { status: 503 });
+        }
         return new Response(fakeJpeg, {
           status: 200,
           headers: { 'Content-Type': 'image/jpeg' },
@@ -676,20 +692,26 @@ test('RecipeImageService cascades from Gemini 429 to Pollinations and stores dis
 
     const stored = await imageSvc.generateAndStoreRecipeImage({
       userId: 7,
-      recipeId: 'rec_congee_1',
-      dishName: 'Rice Congee',
-      ingredients: ['Rice', 'Water', 'Salt'],
+      recipeId: 'rec_fish_1',
+      dishName: 'Fish Curry (Meen Kuzhambu)',
+      ingredients: ['Fish', 'Tamarind', 'Shallots'],
     });
 
+    assert.equal(calledGemini, false);
+    assert.equal(calledPollinations, false);
+    assert.equal(hfModelsCalled.length, 2);
     assert.ok(stored);
-    assert.equal(stored.imageS3Key, 'recipe-images/user-7/rec_congee_1.jpg');
-    assert.equal(stored.providerLabel, 'Pollinations FLUX');
+    assert.equal(stored.imageS3Key, 'recipe-images/user-7/rec_fish_1.jpg');
+    assert.match(stored.providerLabel, /Hugging Face/i);
     const check = await storage.verifyObjectExists(stored.imageS3Key);
     assert.equal(check.exists, true);
     assert.equal(check.sizeBytes, 4096);
   } finally {
-    env.geminiApiKey = prevKey;
-    globalThis.fetch = prevFetch;
+    env.geminiApiKey = prev.geminiKey;
+    env.geminiImageEnabled = prev.geminiImgEnabled;
+    env.hfApiToken = prev.hfToken;
+    env.hfImageModel = prev.hfModel;
+    globalThis.fetch = prev.fetch;
     fs.rmSync(tempDir, { recursive: true, force: true });
   }
 });
@@ -906,52 +928,38 @@ test('SimulatedProcessingPipeline attaches fast dish images atomically and respe
   }
 });
 
-test('RecipeImageService relies strictly on real-time AI image generation (no Wikimedia fallback)', async () => {
-  const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'andaaz-se-sambar-img-'));
+test('RecipeImageService returns null cleanly with zero external calls when no image provider is enabled', async () => {
+  const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'andaaz-se-noimg-'));
   const storage = new LocalAudioStorageService(tempDir);
   const imageSvc = new RecipeImageService(storage);
-  const prevKey = env.geminiApiKey;
-  const prevFetch = globalThis.fetch;
+  const prev = {
+    geminiImgEnabled: env.geminiImageEnabled,
+    hfToken: env.hfApiToken,
+    fetch: globalThis.fetch,
+  };
 
   try {
-    env.geminiApiKey = '';
-    let pollinationsAttempt = 0;
-    let calledWikipedia = false;
-    const fakeJpeg = Buffer.alloc(4096, 0xdd);
-
-    globalThis.fetch = (async (input: RequestInfo | URL) => {
-      const url = String(input);
-      if (url.includes('wikipedia.org')) {
-        calledWikipedia = true;
-      }
-      if (url.includes('image.pollinations.ai')) {
-        pollinationsAttempt += 1;
-        if (pollinationsAttempt === 1) {
-          return new Response(null, { status: 503 });
-        }
-        return new Response(fakeJpeg, {
-          status: 200,
-          headers: { 'Content-Type': 'image/jpeg' },
-        });
-      }
-      return new Response(null, { status: 404 });
+    env.geminiImageEnabled = false;
+    env.hfApiToken = '';
+    let fetchCalled = false;
+    globalThis.fetch = (async () => {
+      fetchCalled = true;
+      return new Response(null, { status: 500 });
     }) as typeof fetch;
 
-    const stored = await imageSvc.generateAndStoreRecipeImage({
+    const res = await imageSvc.generateAndStoreRecipeImage({
       userId: 5,
       recipeId: 'rec_sambar_1',
-      dishName: 'Sambhar (South Indian Lentil Stew)',
-      ingredients: ['Toor dal', 'Tamarind', 'Drumstick'],
+      dishName: 'Sambhar',
+      ingredients: ['Toor dal'],
     });
 
-    assert.equal(calledWikipedia, false);
-    assert.equal(pollinationsAttempt, 2);
-    assert.ok(stored);
-    assert.equal(stored.providerLabel, 'Pollinations FLUX');
-    assert.equal(stored.imageS3Key, 'recipe-images/user-5/rec_sambar_1.jpg');
+    assert.equal(fetchCalled, false);
+    assert.equal(res, null);
   } finally {
-    env.geminiApiKey = prevKey;
-    globalThis.fetch = prevFetch;
+    env.geminiImageEnabled = prev.geminiImgEnabled;
+    env.hfApiToken = prev.hfToken;
+    globalThis.fetch = prev.fetch;
     fs.rmSync(tempDir, { recursive: true, force: true });
   }
 });

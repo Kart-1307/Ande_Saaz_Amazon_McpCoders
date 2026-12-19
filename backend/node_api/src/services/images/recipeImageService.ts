@@ -42,33 +42,11 @@ function extFromMime(mimeType: string): string {
   return 'jpg';
 }
 
-function seedFromId(value: string): number {
-  let hash = 0;
-  for (let i = 0; i < value.length; i++) {
-    hash = (hash * 31 + value.charCodeAt(i)) >>> 0;
-  }
-  return hash % 1000000;
-}
-
-async function firstSuccessful<T>(tasks: Array<Promise<T | null>>): Promise<T | null> {
-  if (tasks.length === 0) return null;
-  try {
-    return await Promise.any(
-      tasks.map((p) =>
-        p.then((res) => {
-          if (!res) throw new Error('empty');
-          return res;
-        })
-      )
-    );
-  } catch {
-    return null;
-  }
-}
-
 /**
- * Generates a real-time, dish-specific AI photograph directly from the spoken recipe's
- * structured prompt and archives it in private Amazon S3 / storage (zero stock/Wikipedia fallback).
+ * Generates real-time, watermark-free dish photography from the spoken recipe's structured prompt
+ * and archives it in private Amazon S3 / storage.
+ * Uses Hugging Face Inference (FLUX.1-schnell -> SDXL fallback) when HF_API_TOKEN is set,
+ * or Gemini Image when GEMINI_IMAGE_ENABLED=true. Returns null cleanly when neither is enabled.
  */
 export class RecipeImageService implements IRecipeImageService {
   constructor(private readonly storage: AudioStorageService) {}
@@ -84,7 +62,7 @@ export class RecipeImageService implements IRecipeImageService {
       lowerDish.includes('sambar') || lowerDish.includes('sambhar')
         ? ' Close-up of only the bowl of steaming South Indian sambar lentil vegetable stew; NO dosa, NO idli, NO large side plates.'
         : lowerDish.includes('fish') || lowerDish.includes('meen')
-        ? ' Clearly recognizable bone-in fish steaks or fillets in deep red-brown tamarind curry gravy with curry leaves in a clay pot; NO butter cream, NO chicken.'
+        ? ' Clearly recognizable bone-in fish steaks or fillets in deep red-brown tamarind curry gravy with curry leaves in a clay pot; NO butter cream, NO chicken, NO paneer.'
         : '';
     return `Warm natural-light editorial overhead food photography of homemade Indian "${request.dishName}"${ingClause}, served in an authentic traditional vessel on a rustic wooden kitchen table, appetizing textures, crisp focus, no text or watermarks.${exclusion}`;
   }
@@ -92,8 +70,10 @@ export class RecipeImageService implements IRecipeImageService {
   private async tryGeminiImage(
     prompt: string
   ): Promise<{ buffer: Buffer; mimeType: string; providerLabel: string } | null> {
-    if (!env.geminiApiKey) return null;
-    const models = [...new Set([env.geminiImageModel, 'gemini-2.5-flash-image'])].filter(Boolean);
+    if (!env.geminiImageEnabled || !env.geminiApiKey) return null;
+    const models = [
+      ...new Set([env.geminiImageModel, 'gemini-3.1-flash-image', 'gemini-2.5-flash-image']),
+    ].filter(Boolean);
 
     for (const model of models) {
       try {
@@ -107,7 +87,7 @@ export class RecipeImageService implements IRecipeImageService {
             contents: [{ role: 'user', parts: [{ text: prompt }] }],
             generationConfig: { responseModalities: ['IMAGE'] },
           }),
-          signal: AbortSignal.timeout(4500),
+          signal: AbortSignal.timeout(8000),
         });
         if (!res.ok) continue;
 
@@ -123,7 +103,7 @@ export class RecipeImageService implements IRecipeImageService {
           };
         }
       } catch {
-        // Cascade cleanly to next real-time provider
+        // Fall through to next model / provider
       }
     }
     return null;
@@ -133,58 +113,53 @@ export class RecipeImageService implements IRecipeImageService {
     prompt: string
   ): Promise<{ buffer: Buffer; mimeType: string; providerLabel: string } | null> {
     if (!env.hfApiToken) return null;
-    try {
-      const res = await fetch(
-        'https://router.huggingface.co/hf-inference/models/black-forest-labs/FLUX.1-schnell',
-        {
-          method: 'POST',
-          headers: {
-            Authorization: `Bearer ${env.hfApiToken}`,
-            'Content-Type': 'application/json',
-            Accept: 'image/jpeg',
-          },
-          body: JSON.stringify({ inputs: prompt }),
-          signal: AbortSignal.timeout(12000),
-        }
-      );
-      const mime = res.headers.get('content-type') || 'image/jpeg';
-      if (!res.ok || !mime.startsWith('image/')) return null;
-      const buf = Buffer.from(await res.arrayBuffer());
-      if (buf.byteLength < 2048) return null;
-      return { buffer: buf, mimeType: mime, providerLabel: 'Hugging Face FLUX.1' };
-    } catch {
-      return null;
-    }
-  }
 
-  private async tryPollinations(
-    prompt: string,
-    seed: number
-  ): Promise<{ buffer: Buffer; mimeType: string; providerLabel: string } | null> {
-    const cleanPrompt = prompt
-      .replace(/[;/#?&]+/g, ', ')
-      .replace(/\s+/g, ' ')
-      .trim()
-      .slice(0, 220);
-    const url = `https://image.pollinations.ai/prompt/${encodeURIComponent(
-      cleanPrompt
-    )}?width=900&height=600&nologo=true&model=flux&seed=${seed}`;
+    const models = [
+      ...new Set([
+        env.hfImageModel,
+        'black-forest-labs/FLUX.1-schnell',
+        'stabilityai/stable-diffusion-xl-base-1.0',
+      ]),
+    ].filter(Boolean);
 
-    for (let attempt = 0; attempt < 2; attempt++) {
-      if (attempt > 0) {
-        await new Promise((resolve) => setTimeout(resolve, 1500));
-      }
+    for (const model of models) {
       try {
-        const res = await fetch(url, { signal: AbortSignal.timeout(13000) });
-        const mime = res.headers.get('content-type') || 'image/jpeg';
+        const res = await fetch(
+          `https://router.huggingface.co/hf-inference/models/${model}`,
+          {
+            method: 'POST',
+            headers: {
+              Authorization: `Bearer ${env.hfApiToken}`,
+              'Content-Type': 'application/json',
+              Accept: 'image/jpeg',
+            },
+            body: JSON.stringify({
+              inputs: prompt,
+              options: { wait_for_model: true },
+            }),
+            signal: AbortSignal.timeout(13500),
+          }
+        );
+        const mime = (res.headers.get('content-type') || 'image/jpeg').split(';')[0].trim();
         if (!res.ok || !mime.startsWith('image/')) {
+          logStructured('WARN', 'Hugging Face image model returned non-image response', {
+            model,
+            status: res.status,
+          });
           continue;
         }
         const buf = Buffer.from(await res.arrayBuffer());
         if (buf.byteLength < 2048) continue;
-        return { buffer: buf, mimeType: mime, providerLabel: 'Pollinations FLUX' };
-      } catch {
-        // Retry once on transient error if budget permits
+        return {
+          buffer: buf,
+          mimeType: mime,
+          providerLabel: `Hugging Face (${model.split('/').pop() || model})`,
+        };
+      } catch (err) {
+        logStructured('WARN', 'Hugging Face image attempt failed cleanly', {
+          model,
+          error: err instanceof Error ? err.message : 'Request failed',
+        });
       }
     }
     return null;
@@ -194,17 +169,19 @@ export class RecipeImageService implements IRecipeImageService {
     request: GenerateDishImageRequest
   ): Promise<GeneratedDishImageResult | null> {
     if (!this.storage.writeObject) return null;
-    const prompt = this.buildPrompt(request);
-    const seed = seedFromId(request.recipeId);
 
-    const candidate = await firstSuccessful([
-      this.tryGeminiImage(prompt),
-      ...(env.hfApiToken ? [this.tryHuggingFace(prompt)] : []),
-      this.tryPollinations(prompt, seed),
-    ]);
+    const hasGemini = Boolean(env.geminiImageEnabled && env.geminiApiKey);
+    const hasHf = Boolean(env.hfApiToken);
+    if (!hasGemini && !hasHf) {
+      return null;
+    }
+
+    const prompt = this.buildPrompt(request);
+    const candidate =
+      (await this.tryGeminiImage(prompt)) || (await this.tryHuggingFace(prompt));
 
     if (!candidate) {
-      logStructured('WARN', 'Real-time AI image generation returned no candidate', {
+      logStructured('WARN', 'No AI dish image generated; displaying clean Dish Crest Card', {
         recipeId: request.recipeId,
         dishName: request.dishName,
       });
