@@ -955,3 +955,95 @@ test('Audit preserves multilingual Tamil/Hindi/synonym quantities while still bl
   assert.equal(audited.steps[0].explicitTiming, '10 mins');
   assert.equal(audited.steps[1].explicitTiming, null);
 });
+
+test('GroqExtractionService retries json_validate_failed without response_format and falls back to Gemini if needed', async () => {
+  const prev = {
+    fastSinglePass: env.fastSinglePass,
+    groqApiKey: env.groqApiKey,
+    geminiApiKey: env.geminiApiKey,
+    fetch: globalThis.fetch,
+  };
+
+  const validJson = {
+    dishName: 'Garlic Rasam',
+    summary: 'Warm pepper garlic rasam.',
+    ingredients: [
+      {
+        name: 'Salt',
+        spokenQuantity: 'to taste',
+        beginnerEstimate: '~1 tsp',
+        isVague: true,
+        provenance: 'explicit',
+      },
+    ],
+    steps: [{ stepNumber: 1, instruction: 'Simmer with tamarind water and salt.' }],
+  };
+
+  try {
+    env.fastSinglePass = true;
+    env.groqApiKey = 'groq-test';
+    env.geminiApiKey = 'gemini-test';
+
+    // Case 1: Groq 400 json_validate_failed retries cleanly without response_format
+    let groqCalls = 0;
+    globalThis.fetch = (async (_input: RequestInfo | URL, init?: RequestInit) => {
+      groqCalls += 1;
+      const parsedBody = JSON.parse(String(init?.body || '{}')) as Record<string, unknown>;
+      if (groqCalls === 1) {
+        assert.ok(parsedBody.response_format);
+        return new Response(
+          JSON.stringify({ error: { code: 'json_validate_failed', message: 'Failed to validate JSON' } }),
+          { status: 400, headers: { 'Content-Type': 'application/json' } }
+        );
+      }
+      assert.equal(parsedBody.response_format, undefined);
+      return new Response(
+        JSON.stringify({ choices: [{ message: { content: JSON.stringify(validJson) } }] }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      );
+    }) as typeof fetch;
+
+    const retryOut = await new GroqExtractionService().extract({
+      transcript: 'Add salt to taste and garlic.',
+      speakerName: 'Amma',
+      languageMode: 'ta-IN',
+      category: 'Curries & Gravies',
+    });
+    assert.equal(groqCalls, 2);
+    assert.equal(retryOut.structuredRecipe.dishName, 'Garlic Rasam');
+
+    // Case 2: Both Groq attempts fail -> seamless fallback to GeminiExtractionService
+    let fallbackGeminiCalled = false;
+    globalThis.fetch = (async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes('api.groq.com')) {
+        return new Response(
+          JSON.stringify({ error: { code: 'json_validate_failed', message: 'Failed to validate JSON' } }),
+          { status: 400, headers: { 'Content-Type': 'application/json' } }
+        );
+      }
+      fallbackGeminiCalled = true;
+      return new Response(
+        JSON.stringify({
+          candidates: [{ content: { parts: [{ text: JSON.stringify(validJson) }] } }],
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      );
+    }) as typeof fetch;
+
+    const fallbackOut = await new GroqExtractionService().extract({
+      transcript: 'Add salt to taste and garlic.',
+      speakerName: 'Amma',
+      languageMode: 'ta-IN',
+      category: 'Curries & Gravies',
+    });
+    assert.equal(fallbackGeminiCalled, true);
+    assert.equal(fallbackOut.structuredRecipe.dishName, 'Garlic Rasam');
+    assert.match(fallbackOut.notice, /Gemini/i);
+  } finally {
+    env.fastSinglePass = prev.fastSinglePass;
+    env.groqApiKey = prev.groqApiKey;
+    env.geminiApiKey = prev.geminiApiKey;
+    globalThis.fetch = prev.fetch;
+  }
+});

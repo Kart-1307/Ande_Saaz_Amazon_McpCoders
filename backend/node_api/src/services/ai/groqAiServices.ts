@@ -9,6 +9,7 @@ import {
   parseStructuredRecipeCandidate,
   stripJsonFences,
 } from './bedrockExtractionService.js';
+import { GeminiExtractionService } from './geminiAiServices.js';
 import type {
   ClarificationMergeOptions,
   ExtractionRequest,
@@ -45,26 +46,52 @@ async function callGroqChat(systemPrompt: string, userPrompt: string): Promise<s
     throw new Error('GROQ_API_KEY is not configured in backend/node_api/.env.');
   }
 
-  const response = await fetch(`${GROQ_BASE_URL}/chat/completions`, {
-    method: 'POST',
-    headers: {
-      Authorization: `Bearer ${env.groqApiKey}`,
-      'Content-Type': 'application/json',
-    },
-    body: JSON.stringify({
+  const isReasoningModel = env.groqModel.toLowerCase().includes('gpt-oss');
+
+  const sendRequest = async (useJsonMode: boolean) => {
+    const bodyPayload: Record<string, unknown> = {
       model: env.groqModel,
       temperature: 0.1,
-      response_format: { type: 'json_object' },
+      max_completion_tokens: 4096,
       messages: [
         { role: 'system', content: systemPrompt },
         { role: 'user', content: userPrompt },
       ],
-    }),
-  });
+    };
+    if (isReasoningModel) {
+      bodyPayload.reasoning_effort = 'low';
+    }
+    if (useJsonMode) {
+      bodyPayload.response_format = { type: 'json_object' };
+    }
 
+    return fetch(`${GROQ_BASE_URL}/chat/completions`, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${env.groqApiKey}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify(bodyPayload),
+    });
+  };
+
+  let response = await sendRequest(true);
   if (!response.ok) {
     const errText = await response.text().catch(() => '');
-    throw new Error(`Groq Chat API error (${response.status}): ${errText || response.statusText}`);
+    const isJsonValidateError =
+      response.status === 400 && errText.includes('json_validate_failed');
+
+    if (isJsonValidateError) {
+      response = await sendRequest(false);
+      if (!response.ok) {
+        const retryErr = await response.text().catch(() => '');
+        throw new Error(
+          `Groq Chat API error (${response.status}): ${retryErr || response.statusText}`
+        );
+      }
+    } else {
+      throw new Error(`Groq Chat API error (${response.status}): ${errText || response.statusText}`);
+    }
   }
 
   const data = (await response.json()) as {
@@ -166,8 +193,16 @@ export class GroqExtractionService implements IRecipeExtractionService {
       request.transcript,
     ].join('\n');
 
-    const pass1Raw = await callGroqChat(EXTRACTION_SYSTEM_PROMPT, pass1Prompt);
-    const pass1Parsed = parseStructuredRecipeCandidate(JSON.parse(stripJsonFences(pass1Raw)));
+    let pass1Parsed: StructuredRecipe;
+    try {
+      const pass1Raw = await callGroqChat(EXTRACTION_SYSTEM_PROMPT, pass1Prompt);
+      pass1Parsed = parseStructuredRecipeCandidate(JSON.parse(stripJsonFences(pass1Raw)));
+    } catch (err) {
+      if (env.geminiApiKey) {
+        return new GeminiExtractionService().extract(request);
+      }
+      throw err;
+    }
 
     const pass2Prompt = [
       'Original Spoken Transcript:',
@@ -207,8 +242,20 @@ export class GroqExtractionService implements IRecipeExtractionService {
     const combinedTranscript = `${options?.originalTranscript || ''}\n\n[Clarification]: ${clarificationTranscript}`.trim();
 
     const mergePrompt = `Language Mode: ${options?.languageMode || 'en-IN'}\n\nExisting StructuredRecipe JSON:\n${JSON.stringify(existing, null, 2)}\n\nFollow-Up Spoken Clarification:\n"""\n${clarificationTranscript.trim()}\n"""\n\nMerge into StructuredRecipe JSON.`;
-    const mergedRaw = await callGroqChat(CLARIFICATION_SYSTEM_PROMPT, mergePrompt);
-    const mergedDraft = parseStructuredRecipeCandidate(JSON.parse(stripJsonFences(mergedRaw)));
+    let mergedDraft: StructuredRecipe;
+    try {
+      const mergedRaw = await callGroqChat(CLARIFICATION_SYSTEM_PROMPT, mergePrompt);
+      mergedDraft = parseStructuredRecipeCandidate(JSON.parse(stripJsonFences(mergedRaw)));
+    } catch (err) {
+      if (env.geminiApiKey) {
+        return new GeminiExtractionService().mergeClarification(
+          existing,
+          clarificationTranscript,
+          options
+        );
+      }
+      throw err;
+    }
 
     let audited = mergedDraft;
     if (!env.fastSinglePass) {
