@@ -55,10 +55,67 @@ function extFromMime(mimeType: string): string {
   return 'jpg';
 }
 
+const MISMATCHED_IMAGE_TERMS = [
+  'dosa',
+  'idli',
+  'thali',
+  'vada',
+  'uttapam',
+  'butter_chicken',
+  'tikka',
+  'paneer',
+  'naan',
+  'roti',
+  'biryani',
+  'samosa',
+];
+
+function sanitizeDishSearchQuery(dishName: string): string {
+  return dishName
+    .replace(/\([^)]*\)/g, ' ')
+    .replace(/\bsambhar\b/gi, 'sambar lentil stew')
+    .replace(/\bmeen\s*kuzhambu\b/gi, 'South Indian fish curry')
+    .replace(/\bmeen\s*kulambu\b/gi, 'South Indian fish curry')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function isMismatchedThumbnail(urlOrTitle: string, dishName: string): boolean {
+  const targetLower = urlOrTitle.toLowerCase();
+  const dishLower = dishName.toLowerCase();
+  for (const term of MISMATCHED_IMAGE_TERMS) {
+    const readable = term.replace(/_/g, ' ');
+    if (
+      (targetLower.includes(term) || targetLower.includes(readable)) &&
+      !dishLower.includes(readable) &&
+      !dishLower.includes(term)
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
+async function firstSuccessful<T>(tasks: Array<Promise<T | null>>): Promise<T | null> {
+  if (tasks.length === 0) return null;
+  try {
+    return await Promise.any(
+      tasks.map((p) =>
+        p.then((res) => {
+          if (!res) throw new Error('empty');
+          return res;
+        })
+      )
+    );
+  } catch {
+    return null;
+  }
+}
+
 /**
  * Generates or fetches a dish-specific photograph and archives it once in Amazon S3 / local storage.
- * Cascade order: Gemini Image API (if quota/billing active) -> Hugging Face FLUX (if HF_API_TOKEN)
- * -> Pollinations FLUX (free no-key) -> Wikipedia food photo lookup.
+ * Races generative providers in parallel (Gemini Image -> Hugging Face FLUX -> Pollinations FLUX)
+ * and falls back to dish-verified Wikimedia lookup with mismatch filtering.
  */
 export class RecipeImageService implements IRecipeImageService {
   constructor(private readonly storage: AudioStorageService) {}
@@ -69,7 +126,13 @@ export class RecipeImageService implements IRecipeImageService {
     }
     const keyIngs = (request.ingredients || []).slice(0, 4).join(', ');
     const ingClause = keyIngs ? ` featuring ${keyIngs}` : '';
-    return `Warm natural-light editorial overhead food photography of homemade Indian "${request.dishName}"${ingClause}, served in an authentic traditional vessel on a rustic wooden kitchen table, appetizing textures, crisp focus, no text or watermarks.`;
+    const lowerDish = request.dishName.toLowerCase();
+    const exclusion = lowerDish.includes('sambar') || lowerDish.includes('sambhar')
+      ? ' Close-up of only the bowl of vegetable lentil sambar stew, NO dosa, NO idli, NO large side plates.'
+      : lowerDish.includes('fish') || lowerDish.includes('meen')
+      ? ' Clearly recognizable bone-in fish steaks/slices in deep red-brown tamarind curry gravy with curry leaves in a clay pot, NO cream, NO butter chicken.'
+      : '';
+    return `Warm natural-light editorial overhead food photography of homemade Indian "${request.dishName}"${ingClause}, served in an authentic traditional vessel on a rustic wooden kitchen table, crisp focus, no text or watermarks.${exclusion}`;
   }
 
   private async tryGeminiImage(
@@ -90,7 +153,7 @@ export class RecipeImageService implements IRecipeImageService {
             contents: [{ role: 'user', parts: [{ text: prompt }] }],
             generationConfig: { responseModalities: ['IMAGE'] },
           }),
-          signal: AbortSignal.timeout(12000),
+          signal: AbortSignal.timeout(4000),
         });
         if (!res.ok) continue;
 
@@ -127,7 +190,7 @@ export class RecipeImageService implements IRecipeImageService {
             Accept: 'image/jpeg',
           },
           body: JSON.stringify({ inputs: prompt }),
-          signal: AbortSignal.timeout(15000),
+          signal: AbortSignal.timeout(4500),
         }
       );
       const mime = res.headers.get('content-type') || 'image/jpeg';
@@ -147,7 +210,7 @@ export class RecipeImageService implements IRecipeImageService {
       const url = `https://image.pollinations.ai/prompt/${encodeURIComponent(
         prompt
       )}?width=900&height=600&nologo=true&model=flux`;
-      const res = await fetch(url, { signal: AbortSignal.timeout(15000) });
+      const res = await fetch(url, { signal: AbortSignal.timeout(4500) });
       const mime = res.headers.get('content-type') || 'image/jpeg';
       if (!res.ok || !mime.startsWith('image/')) return null;
       const buf = Buffer.from(await res.arrayBuffer());
@@ -162,19 +225,26 @@ export class RecipeImageService implements IRecipeImageService {
     dishName: string
   ): Promise<{ buffer: Buffer; mimeType: string; providerLabel: string } | null> {
     try {
-      const cleanName = dishName.replace(/\([^)]*\)/g, '').trim();
+      const cleanName = sanitizeDishSearchQuery(dishName);
       const apiUrl = `https://en.wikipedia.org/w/api.php?action=query&generator=search&gsrsearch=${encodeURIComponent(
         `${cleanName} dish food`
-      )}&gsrlimit=3&prop=pageimages&pithumbsize=900&format=json`;
-      const searchRes = await fetch(apiUrl, { signal: AbortSignal.timeout(8000) });
+      )}&gsrlimit=6&prop=pageimages&pithumbsize=900&format=json`;
+      const searchRes = await fetch(apiUrl, { signal: AbortSignal.timeout(3500) });
       if (!searchRes.ok) return null;
 
-      const data = (await searchRes.json()) as WikiSearchResponse;
+      const data = (await searchRes.json()) as WikiSearchResponse & {
+        query?: { pages?: Record<string, { title?: string; thumbnail?: { source?: string } }> };
+      };
       const pages = Object.values(data.query?.pages || {});
-      const thumbUrl = pages.find((p) => p.thumbnail?.source)?.thumbnail?.source;
+      const matchedPage = pages.find(
+        (p) =>
+          p.thumbnail?.source &&
+          !isMismatchedThumbnail(`${p.title || ''} ${p.thumbnail.source}`, dishName)
+      );
+      const thumbUrl = matchedPage?.thumbnail?.source;
       if (!thumbUrl) return null;
 
-      const imgRes = await fetch(thumbUrl, { signal: AbortSignal.timeout(8000) });
+      const imgRes = await fetch(thumbUrl, { signal: AbortSignal.timeout(3500) });
       const mime = imgRes.headers.get('content-type') || 'image/jpeg';
       if (!imgRes.ok || !mime.startsWith('image/')) return null;
       const buf = Buffer.from(await imgRes.arrayBuffer());
@@ -191,14 +261,17 @@ export class RecipeImageService implements IRecipeImageService {
     if (!this.storage.writeObject) return null;
     const prompt = this.buildPrompt(request);
 
+    // Try generative AI providers first (parallel when multiple enabled), then fall back to filtered Wikimedia.
+    const generativeCandidate = await firstSuccessful([
+      this.tryGeminiImage(prompt),
+      ...(env.hfApiToken ? [this.tryHuggingFace(prompt)] : []),
+      this.tryPollinations(prompt),
+    ]);
     const candidate =
-      (await this.tryGeminiImage(prompt)) ||
-      (await this.tryHuggingFace(prompt)) ||
-      (await this.tryPollinations(prompt)) ||
-      (await this.tryWikipediaFoodPhoto(request.dishName));
+      generativeCandidate || (await this.tryWikipediaFoodPhoto(request.dishName));
 
     if (!candidate) {
-      logStructured('WARN', 'No dynamic dish image generated; using frontend category visual', {
+      logStructured('WARN', 'No dynamic dish image generated; using frontend curated visual', {
         recipeId: request.recipeId,
         dishName: request.dishName,
       });

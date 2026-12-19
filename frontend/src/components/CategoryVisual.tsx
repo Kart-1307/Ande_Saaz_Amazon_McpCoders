@@ -19,8 +19,7 @@ export const CATEGORY_META: Record<RecipeCategory, RecipeVisualMeta> = {
   },
   'Dal & Lentils': {
     badgeClass: 'bg-turmeric-soft text-terracotta-dark border-turmeric/35',
-    image:
-      'https://images.unsplash.com/photo-1546833999-b9f581a1996d?auto=format&fit=crop&w=900&q=80',
+    image: '/dishes/dal-tadka.jpg',
     accent: 'from-turmeric/20 to-cardamom/15',
   },
   'Breakfast & Snacks': {
@@ -55,6 +54,15 @@ export const CATEGORY_META: Record<RecipeCategory, RecipeVisualMeta> = {
 
 const DISH_IMAGE_RULES: Array<{ pattern: RegExp; image: string }> = [
   {
+    pattern: /\b(sambar|sambhar|arachuvitta|kadhamba|lentil stew)\b/i,
+    image: '/dishes/sambar.jpg',
+  },
+  {
+    pattern:
+      /\b(fish curry|meen kuzhambu|meen kulambu|meen curry|machli|prawn curry|prawn masala|fish gravy|seafood curry)\b/i,
+    image: '/dishes/fish-curry.jpg',
+  },
+  {
     pattern: /\b(congee|kanji|porridge|gruel|kool|koozh)\b/i,
     image: '/dishes/tomato-rasam.jpg',
   },
@@ -62,6 +70,14 @@ const DISH_IMAGE_RULES: Array<{ pattern: RegExp; image: string }> = [
     pattern:
       /\b(meen|vanjaram|fish|seer|pomfret|prawn|shrimp|crab|nandu|nethili|seafood|karuvadu|salmon)\b/i,
     image: '/dishes/meen-fry.jpg',
+  },
+  {
+    pattern: /\b(mutton|goat|lamb|aattu|attukari|kheema|keema)\b/i,
+    image: '/dishes/mutton-kuzhambu.jpg',
+  },
+  {
+    pattern: /\b(dal|daal|dhal|paruppu|kootu|lentil|toor dal|moong|masoor|chana dal)\b/i,
+    image: '/dishes/dal-tadka.jpg',
   },
   {
     pattern:
@@ -73,7 +89,7 @@ const DISH_IMAGE_RULES: Array<{ pattern: RegExp; image: string }> = [
     image: '/dishes/masala-noodles.jpg',
   },
   {
-    pattern: /\b(rasam|sambar|kuzhambu|kulambu|thakkali|tomato soup|tamarind|puli|kurma|gravy|mutton|curry)\b/i,
+    pattern: /\b(rasam|kuzhambu|kulambu|thakkali|tomato soup|tamarind|puli|kurma|gravy|curry)\b/i,
     image: '/dishes/tomato-rasam.jpg',
   },
   {
@@ -92,6 +108,10 @@ const DISH_IMAGE_RULES: Array<{ pattern: RegExp; image: string }> = [
 ];
 
 const DIVERSE_FALLBACK_IMAGES = [
+  '/dishes/sambar.jpg',
+  '/dishes/fish-curry.jpg',
+  '/dishes/mutton-kuzhambu.jpg',
+  '/dishes/dal-tadka.jpg',
   '/dishes/dosa-tiffin.jpg',
   '/dishes/biryani-rice.jpg',
   '/dishes/tomato-rasam.jpg',

@@ -1,4 +1,4 @@
-import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Fragment, useCallback, useEffect, useMemo, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { motion } from 'framer-motion';
 import {
@@ -29,7 +29,6 @@ import {
 import {
   deleteRecipe,
   getRecipe,
-  regenerateRecipeImage,
   updateRecipe,
 } from '../api/client';
 import { getRecipeVisual } from '../components/CategoryVisual';
@@ -92,7 +91,6 @@ export function RecipeDetailPage() {
   const [photoModalOpen, setPhotoModalOpen] = useState(false);
   const [cookModeOpen, setCookModeOpen] = useState(false);
   const [showBeginnerGuide, setShowBeginnerGuide] = useState(true);
-  const autoBackfillAttemptedRef = useRef<Set<string>>(new Set());
 
   // Edit mode state
   const [editing, setEditing] = useState(false);
@@ -274,33 +272,6 @@ export function RecipeDetailPage() {
       setDeleting(false);
     }
   };
-
-  useEffect(() => {
-    if (
-      !record ||
-      isTourPreview ||
-      record.status !== 'READY' ||
-      record.isDemoTranscription ||
-      record.imageUrl ||
-      !record.structuredRecipe ||
-      autoBackfillAttemptedRef.current.has(record.recipeId)
-    ) {
-      return;
-    }
-
-    autoBackfillAttemptedRef.current.add(record.recipeId);
-    void regenerateRecipeImage(record.recipeId)
-      .then((res) => {
-        setRecord((prev) =>
-          prev && prev.recipeId === record.recipeId
-            ? { ...prev, imageS3Key: res.imageS3Key, imageUrl: res.imageUrl }
-            : prev
-        );
-      })
-      .catch(() => {
-        // Silently keep dish-aware fallback visual when offline
-      });
-  }, [record, isTourPreview]);
 
   const structured = record?.structuredRecipe ?? null;
 

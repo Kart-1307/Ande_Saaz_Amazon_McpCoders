@@ -138,7 +138,8 @@ export class SimulatedProcessingPipeline {
     private readonly transcription: ITranscriptionService,
     private readonly extraction: IRecipeExtractionService,
     private readonly eventBridge: EventBridgeService,
-    private readonly imageService?: IRecipeImageService
+    private readonly imageService?: IRecipeImageService,
+    private readonly imageWaitTimeoutMs = 4500
   ) { }
 
   async run(
@@ -182,7 +183,9 @@ export class SimulatedProcessingPipeline {
     };
 
     try {
-      await advance('AUDIO_UPLOADED', 'AUDIO_UPLOADED');
+      if (initial.status !== 'AUDIO_UPLOADED') {
+        await advance('AUDIO_UPLOADED', 'AUDIO_UPLOADED');
+      }
       void this.eventBridge
         .publish('RecipeAudioUploaded', {
           recipeId,
@@ -234,12 +237,14 @@ export class SimulatedProcessingPipeline {
         sampleKey: transcriptRes.sampleKey,
       });
 
-      if (stepDelayMs > 0) await delay(stepDelayMs);
-      await advance('VERIFICATION_PENDING', 'VERIFICATION_PENDING', {
-        structuredRecipe: extracted.structuredRecipe,
-        isDemoExtraction: extracted.isDemo,
-        extractionNotice: extracted.notice,
-      });
+      if (!env.fastSinglePass || stepDelayMs > 0) {
+        if (stepDelayMs > 0) await delay(stepDelayMs);
+        await advance('VERIFICATION_PENDING', 'VERIFICATION_PENDING', {
+          structuredRecipe: extracted.structuredRecipe,
+          isDemoExtraction: extracted.isDemo,
+          extractionNotice: extracted.notice,
+        });
+      }
 
       if (stepDelayMs > 0) await delay(stepDelayMs);
       const finalTitle = initial.title || extracted.structuredRecipe.dishName;
@@ -249,7 +254,31 @@ export class SimulatedProcessingPipeline {
           ? extracted.structuredRecipe.suggestedCategory
           : initial.category;
 
-      const imageS3Key: string | null = initial.imageS3Key ?? null;
+      let imageS3Key: string | null = initial.imageS3Key ?? null;
+      if (!imageS3Key && !transcriptRes.isDemo && !extracted.isDemo && this.imageService) {
+        try {
+          const generatedImage = await Promise.race([
+            this.imageService.generateAndStoreRecipeImage({
+              userId,
+              recipeId,
+              dishName: finalTitle,
+              category: refinedCategory,
+              ingredients: extracted.structuredRecipe.ingredients.map((i) => i.name),
+              imagePrompt: extracted.structuredRecipe.imagePrompt,
+            }),
+            delay(this.imageWaitTimeoutMs).then(() => null),
+          ]);
+          if (generatedImage) {
+            imageS3Key = generatedImage.imageS3Key;
+          }
+        } catch (imgErr) {
+          logStructured('WARN', 'Recipe image generation skipped cleanly', {
+            recipeId,
+            userId,
+            error: imgErr instanceof Error ? imgErr.message : 'Image generation failed',
+          });
+        }
+      }
 
       const readyRecord = await advance('READY', 'READY', {
         title: finalTitle,
@@ -266,41 +295,6 @@ export class SimulatedProcessingPipeline {
         errorMessage: null,
       });
 
-      // Generate and attach dish photograph asynchronously after READY so recipe creation completes immediately.
-      if (!imageS3Key && !transcriptRes.isDemo && !extracted.isDemo && this.imageService) {
-        const imageSvc = this.imageService;
-        const baseRecord = readyRecord || currentRecord;
-        void (async () => {
-          try {
-            const generatedImage = await imageSvc.generateAndStoreRecipeImage({
-              userId,
-              recipeId,
-              dishName: finalTitle,
-              category: refinedCategory,
-              ingredients: extracted.structuredRecipe.ingredients.map((i) => i.name),
-              imagePrompt: extracted.structuredRecipe.imagePrompt,
-            });
-            if (generatedImage) {
-              await this.repo.updateRecipe(
-                userId,
-                recipeId,
-                {
-                  imageS3Key: generatedImage.imageS3Key,
-                  updatedAt: new Date().toISOString(),
-                },
-                baseRecord
-              );
-            }
-          } catch (imgErr) {
-            logStructured('WARN', 'Background recipe image generation skipped cleanly', {
-              recipeId,
-              userId,
-              error: imgErr instanceof Error ? imgErr.message : 'Image generation failed',
-            });
-          }
-        })();
-      }
-
       void this.eventBridge
         .publish('RecipeReady', {
           recipeId,
@@ -309,23 +303,25 @@ export class SimulatedProcessingPipeline {
         })
         .catch(() => {});
 
-      await this.repo.logActivity({
-        activityId: `act_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
-        userId,
-        recipeId,
-        action: transcriptRes.isDemo ? 'DEMO_PROCESSED' : 'RECIPE_UPDATED',
-        title: finalTitle,
-        detail: transcriptRes.isDemo
-          ? `Audio archived (${initial.storageBackend}) & demo transcript/recipe prepared.`
-          : resolveAiMode() === 'hybrid-fast'
-          ? `Transcribed via Gemini (${env.geminiAudioModel}) & structured with ${env.groqApiKey ? `Groq (${env.groqModel})` : `Gemini (${env.geminiModel})`}.`
-          : resolveAiMode() === 'groq'
-          ? `Transcribed via Groq (${env.groqWhisperModel}) & structured with Groq (${env.groqModel}).`
-          : resolveAiMode() === 'gemini'
-          ? `Transcribed & structured with Gemini (${env.geminiModel}) from ${initial.storageBackend}.`
-          : `Transcribed via Amazon Transcribe & structured with Amazon Bedrock (${env.bedrockModelId}).`,
-        createdAt: new Date().toISOString(),
-      });
+      void this.repo
+        .logActivity({
+          activityId: `act_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+          userId,
+          recipeId,
+          action: transcriptRes.isDemo ? 'DEMO_PROCESSED' : 'RECIPE_UPDATED',
+          title: finalTitle,
+          detail: transcriptRes.isDemo
+            ? `Audio archived (${initial.storageBackend}) & demo transcript/recipe prepared.`
+            : resolveAiMode() === 'hybrid-fast'
+            ? `Transcribed via Gemini (${env.geminiAudioModel}) & structured with ${env.groqApiKey ? `Groq (${env.groqModel})` : `Gemini (${env.geminiModel})`}.`
+            : resolveAiMode() === 'groq'
+            ? `Transcribed via Groq (${env.groqWhisperModel}) & structured with Groq (${env.groqModel}).`
+            : resolveAiMode() === 'gemini'
+            ? `Transcribed & structured with Gemini (${env.geminiModel}) from ${initial.storageBackend}.`
+            : `Transcribed via Amazon Transcribe & structured with Amazon Bedrock (${env.bedrockModelId}).`,
+          createdAt: new Date().toISOString(),
+        })
+        .catch(() => {});
 
       return readyRecord;
     } catch (err) {

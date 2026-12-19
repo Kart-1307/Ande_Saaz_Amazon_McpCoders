@@ -796,7 +796,7 @@ test('fastSinglePass runs single LLM call + deterministic audit for Gemini and G
   }
 });
 
-test('SimulatedProcessingPipeline marks recipe READY before background image finishes', async () => {
+test('SimulatedProcessingPipeline attaches fast dish images atomically and respects image wait cap', async () => {
   const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'andaaz-se-fastpipe-'));
   const dbPath = path.join(tempDir, 'fastpipe.db');
   const repo = new SqliteRecipeRepository(dbPath);
@@ -813,7 +813,7 @@ test('SimulatedProcessingPipeline marks recipe READY before background image fin
       processingStages: [],
       title: 'Quick Noodle',
       speakerName: 'Amma',
-      category: 'Quick Breakfast & Tiffin',
+      category: 'Breakfast & Snacks',
       languageMode: 'en-IN',
       audioS3Key: 'raw-audio/user-9/rec_fast_1.webm',
       audioMimeType: 'audio/webm',
@@ -832,11 +832,10 @@ test('SimulatedProcessingPipeline marks recipe READY before background image fin
       updatedAt: now,
     });
 
-    let resolveImage: ((val: { imageS3Key: string; providerLabel: string }) => void) | null = null;
-    const delayedImageService = {
+    const slowImageService = {
       generateAndStoreRecipeImage: () =>
-        new Promise<{ imageS3Key: string; providerLabel: string }>((resolve) => {
-          resolveImage = resolve;
+        new Promise<{ imageS3Key: string; providerLabel: string }>(() => {
+          // Simulates stalled external image API exceeding cap
         }),
     };
 
@@ -869,27 +868,100 @@ test('SimulatedProcessingPipeline marks recipe READY before background image fin
       }),
     };
 
-    const pipeline = new SimulatedProcessingPipeline(
+    // Stalled image exceeds 25ms cap -> READY completes cleanly with null (no post-READY flicker)
+    const boundedPipeline = new SimulatedProcessingPipeline(
       repo,
       liveTranscription,
       liveExtraction,
       new EventBridgeService(),
-      delayedImageService as unknown as RecipeImageService
+      slowImageService as unknown as RecipeImageService,
+      25
     );
+    const readyTimedOut = await boundedPipeline.run(9, 'rec_fast_1', 0);
+    assert.ok(readyTimedOut);
+    assert.equal(readyTimedOut.status, 'READY');
+    assert.equal(readyTimedOut.imageS3Key ?? null, null);
 
-    const ready = await pipeline.run(9, 'rec_fast_1', 0);
-    assert.ok(ready);
-    assert.equal(ready.status, 'READY');
-    assert.equal(ready.imageS3Key ?? null, null);
-    assert.ok(resolveImage);
-
-    resolveImage!({ imageS3Key: 'recipe-images/user-9/rec_fast_1.jpg', providerLabel: 'Test' });
-    await new Promise((r) => setTimeout(r, 30));
-
-    const updatedAfterImg = await repo.getRecipe(9, 'rec_fast_1');
-    assert.equal(updatedAfterImg?.imageS3Key, 'recipe-images/user-9/rec_fast_1.jpg');
+    // Fast image attaches atomically inside the READY write
+    const fastImageService = {
+      generateAndStoreRecipeImage: async () => ({
+        imageS3Key: 'recipe-images/user-9/rec_fast_1.jpg',
+        providerLabel: 'Test Fast Image',
+      }),
+    };
+    const atomicPipeline = new SimulatedProcessingPipeline(
+      repo,
+      liveTranscription,
+      liveExtraction,
+      new EventBridgeService(),
+      fastImageService as unknown as RecipeImageService,
+      500
+    );
+    const readyAtomic = await atomicPipeline.run(9, 'rec_fast_1', 0);
+    assert.equal(readyAtomic?.status, 'READY');
+    assert.equal(readyAtomic?.imageS3Key, 'recipe-images/user-9/rec_fast_1.jpg');
   } finally {
     env.simulateAiPipeline = prevSimulate;
+    fs.rmSync(tempDir, { recursive: true, force: true });
+  }
+});
+
+test('RecipeImageService skips mismatched dosa thumbnails when fetching Sambhar photo', async () => {
+  const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'andaaz-se-sambar-img-'));
+  const storage = new LocalAudioStorageService(tempDir);
+  const imageSvc = new RecipeImageService(storage);
+  const prevKey = env.geminiApiKey;
+  const prevFetch = globalThis.fetch;
+
+  try {
+    env.geminiApiKey = '';
+    const fakeJpeg = Buffer.alloc(4096, 0xdd);
+    globalThis.fetch = (async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes('image.pollinations.ai')) {
+        return new Response(null, { status: 503 });
+      }
+      if (url.includes('en.wikipedia.org/w/api.php')) {
+        return new Response(
+          JSON.stringify({
+            query: {
+              pages: {
+                '1': {
+                  title: 'Masala Dosa with Sambar',
+                  thumbnail: { source: 'https://upload.wikimedia.org/masala_dosa.jpg' },
+                },
+                '2': {
+                  title: 'Sambar (dish)',
+                  thumbnail: { source: 'https://upload.wikimedia.org/sambar_stew.jpg' },
+                },
+              },
+            },
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        );
+      }
+      if (url === 'https://upload.wikimedia.org/sambar_stew.jpg') {
+        return new Response(fakeJpeg, {
+          status: 200,
+          headers: { 'Content-Type': 'image/jpeg' },
+        });
+      }
+      return new Response(null, { status: 404 });
+    }) as typeof fetch;
+
+    const stored = await imageSvc.generateAndStoreRecipeImage({
+      userId: 5,
+      recipeId: 'rec_sambar_1',
+      dishName: 'Sambhar (South Indian Lentil Stew)',
+      ingredients: ['Toor dal', 'Tamarind', 'Drumstick'],
+    });
+
+    assert.ok(stored);
+    assert.equal(stored.providerLabel, 'Wikimedia Commons Food Photo');
+    assert.equal(stored.imageS3Key, 'recipe-images/user-5/rec_sambar_1.jpg');
+  } finally {
+    env.geminiApiKey = prevKey;
+    globalThis.fetch = prevFetch;
     fs.rmSync(tempDir, { recursive: true, force: true });
   }
 });
