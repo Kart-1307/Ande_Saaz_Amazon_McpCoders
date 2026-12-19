@@ -197,7 +197,7 @@ export function ProcessingPage() {
             <div className="inline-flex items-center gap-2 rounded-full bg-turmeric-soft px-3.5 py-1 text-xs font-bold uppercase tracking-wider text-terracotta-dark">
               <Info className="h-3.5 w-3.5" />
               {isGeminiAi
-                ? 'Live Pipeline · AWS S3 + Gemini Audio AI + DynamoDB'
+                ? 'Live Pipeline · Groq Whisper + Groq AI'
                 : isLivePipeline
                 ? 'Live AWS Pipeline · S3 + Transcribe + Bedrock + DynamoDB'
                 : 'Simulated Demo Pipeline · Real Audio & DB Persistence'}
@@ -209,7 +209,7 @@ export function ProcessingPage() {
             </h1>
             <p className="mt-1.5 text-sm text-tamarind-muted">
               {isGeminiAi
-                ? 'Audio is archived in private Amazon S3, transcribed & structured by Google Gemini 2-pass audit, and persisted in DynamoDB.'
+                ? 'Audio is archived privately, transcribed verbatim via Groq Whisper (whisper-large-v3), and structured with Groq AI 2-pass anti-hallucination audit.'
                 : isLivePipeline
                 ? 'Audio is archived in private Amazon S3, transcribed via Amazon Transcribe, and structured by Amazon Bedrock.'
                 : 'Audio archival is live; speech-to-text and AI structuring run in clearly labelled Demo mode (no live AI call yet).'}

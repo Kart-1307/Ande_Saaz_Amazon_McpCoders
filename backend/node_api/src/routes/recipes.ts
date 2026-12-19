@@ -7,6 +7,7 @@ import {
   isDynamoConfigured,
   isEventBridgeConfigured,
   isGeminiConfigured,
+  isGroqConfigured,
   isS3Configured,
   isTranscribeConfigured,
   resolveAiMode,
@@ -165,7 +166,10 @@ export function registerRoutes(app: Express, deps: ApiDependencies): void {
   // Health & architecture capabilities probe
   app.get('/health', (_req: Request, res: Response) => {
     const aiMode = resolveAiMode();
-    const liveAi = aiMode === 'gemini' || (aiMode === 'aws' && isS3Configured());
+    const liveAi =
+      aiMode === 'gemini' ||
+      aiMode === 'groq' ||
+      (aiMode === 'aws' && isS3Configured());
     res.json({
       ok: true,
       service: 'andaaz-se-node-api',
@@ -179,6 +183,7 @@ export function registerRoutes(app: Express, deps: ApiDependencies): void {
         transcribe: isTranscribeConfigured(),
         bedrock: isBedrockConfigured(),
         gemini: isGeminiConfigured(),
+        groq: isGroqConfigured(),
         cognito: false, // Using local SQLite + JWT auth service
       },
       simulationMode: liveAi
@@ -367,7 +372,10 @@ export function registerRoutes(app: Express, deps: ApiDependencies): void {
     const upload = await storage.createPresignedUploadUrl(audioS3Key, baseMime, 900);
 
     const aiMode = resolveAiMode();
-    const liveMode = aiMode === 'gemini' || (aiMode === 'aws' && isS3Configured());
+    const liveMode =
+      aiMode === 'gemini' ||
+      aiMode === 'groq' ||
+      (aiMode === 'aws' && isS3Configured());
     const record: RecipeRecord = {
       recipeId,
       userId: user.userId,
@@ -462,7 +470,10 @@ export function registerRoutes(app: Express, deps: ApiDependencies): void {
     const now = new Date().toISOString();
     const languageMode = parsed.data.languageMode || existing.languageMode;
     const aiMode = resolveAiMode();
-    const liveMode = aiMode === 'gemini' || (aiMode === 'aws' && isS3Configured());
+    const liveMode =
+      aiMode === 'gemini' ||
+      aiMode === 'groq' ||
+      (aiMode === 'aws' && isS3Configured());
     await repo.updateRecipe(user.userId, recipeId, {
       status: 'AUDIO_UPLOADED',
       languageMode,
@@ -479,7 +490,9 @@ export function registerRoutes(app: Express, deps: ApiDependencies): void {
       action: 'AUDIO_UPLOADED',
       title: existing.title || `${existing.speakerName}'s Recipe`,
       detail:
-        liveMode && aiMode === 'gemini'
+        liveMode && aiMode === 'groq'
+          ? `Audio uploaded to ${storage.backendName}. Starting Groq Whisper + LLM pipeline.`
+          : liveMode && aiMode === 'gemini'
           ? `Audio uploaded to ${storage.backendName}. Starting Gemini multimodal pipeline.`
           : liveMode
           ? `Audio uploaded to ${storage.backendName}. Starting live AWS pipeline.`
@@ -708,7 +721,10 @@ export function registerRoutes(app: Express, deps: ApiDependencies): void {
 
     const languageMode = parsed.data.languageMode || existing.languageMode;
     const aiMode = resolveAiMode();
-    const useLive = aiMode === 'gemini' || (aiMode === 'aws' && isS3Configured());
+    const useLive =
+      aiMode === 'gemini' ||
+      aiMode === 'groq' ||
+      (aiMode === 'aws' && isS3Configured());
     const clarifyTranscriptResult = useLive
       ? await transcription.transcribe({
         recipeId: `${recipeId}-clarify-${parsed.data.clarificationId}`,
