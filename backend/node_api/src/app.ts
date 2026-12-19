@@ -13,6 +13,10 @@ import {
   GeminiExtractionService,
   GeminiTranscriptionService,
 } from './services/ai/geminiAiServices.js';
+import {
+  GroqExtractionService,
+  GroqTranscriptionService,
+} from './services/ai/groqAiServices.js';
 import { SimulatedStrandsExtractionService } from './services/ai/recipeExtractionInterface.js';
 import { SimulatedTranscriptionService } from './services/ai/transcriptionInterface.js';
 import { DynamoRecipeRepository } from './services/db/dynamoRecipeRepo.js';
@@ -35,12 +39,16 @@ export function createDefaultDependencies(): ApiDependencies {
   const transcription =
     aiMode === 'aws' && isS3Configured()
       ? new AwsTranscribeService()
+      : aiMode === 'groq'
+      ? new GroqTranscriptionService(storage)
       : aiMode === 'gemini'
       ? new GeminiTranscriptionService(storage)
       : new SimulatedTranscriptionService();
   const extraction =
     aiMode === 'aws'
       ? new BedrockExtractionService()
+      : aiMode === 'groq'
+      ? new GroqExtractionService()
       : aiMode === 'gemini'
       ? new GeminiExtractionService()
       : new SimulatedStrandsExtractionService();

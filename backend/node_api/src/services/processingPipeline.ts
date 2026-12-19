@@ -12,11 +12,14 @@ import { logStructured } from './logger.js';
 
 export function buildInitialStages(
   now: string | null = null,
-  liveAi = resolveAiMode() === 'gemini' || (resolveAiMode() === 'aws' && isS3Configured())
+  liveAi = resolveAiMode() === 'gemini' ||
+    resolveAiMode() === 'groq' ||
+    (resolveAiMode() === 'aws' && isS3Configured())
 ): ProcessingStageItem[] {
   const mode: 'real' | 'simulated_demo' = liveAi ? 'real' : 'simulated_demo';
   const aiMode = resolveAiMode();
   const isGemini = liveAi && aiMode === 'gemini';
+  const isGroq = liveAi && aiMode === 'groq';
   return [
     {
       key: 'AUDIO_UPLOADED',
@@ -28,12 +31,16 @@ export function buildInitialStages(
     },
     {
       key: 'TRANSCRIPTION_PENDING',
-      label: isGemini
+      label: isGroq
+        ? 'Groq Whisper Transcription'
+        : isGemini
         ? 'Gemini Audio Transcription'
         : liveAi
         ? 'Amazon Transcribe'
         : 'Transcription pending',
-      description: isGemini
+      description: isGroq
+        ? `Groq (${env.groqWhisperModel}) transcribing spoken audio verbatim.`
+        : isGemini
         ? `Gemini (${env.geminiModel}) transcribing spoken audio verbatim.`
         : liveAi
         ? 'Amazon Transcribe Batch converting spoken audio to text.'
@@ -44,12 +51,16 @@ export function buildInitialStages(
     },
     {
       key: 'EXTRACTION_PENDING',
-      label: isGemini
+      label: isGroq
+        ? 'Groq Recipe Extraction'
+        : isGemini
         ? 'Gemini Recipe Extraction'
         : liveAi
         ? 'Amazon Bedrock Extraction'
         : 'Recipe extraction pending',
-      description: isGemini
+      description: isGroq
+        ? `Groq (${env.groqModel}) structuring spoken ingredients & steps.`
+        : isGemini
         ? `Gemini (${env.geminiModel}) structuring spoken ingredients & steps.`
         : liveAi
         ? `Amazon Bedrock (${env.bedrockModelId}) structuring ingredients & steps.`
@@ -61,7 +72,9 @@ export function buildInitialStages(
     {
       key: 'VERIFICATION_PENDING',
       label: liveAi ? 'Anti-Hallucination Audit' : 'Recipe verification pending',
-      description: isGemini
+      description: isGroq
+        ? 'Pass 2 Groq + deterministic audit verifying spoken quantities.'
+        : isGemini
         ? 'Pass 2 Gemini + deterministic audit verifying spoken quantities.'
         : liveAi
         ? 'Pass 2 Bedrock + deterministic audit verifying spoken quantities.'
@@ -240,6 +253,8 @@ export class SimulatedProcessingPipeline {
         title: finalTitle,
         detail: transcriptRes.isDemo
           ? `Audio archived (${initial.storageBackend}) & demo transcript/recipe prepared.`
+          : resolveAiMode() === 'groq'
+          ? `Transcribed via Groq (${env.groqWhisperModel}) & structured with Groq (${env.groqModel}).`
           : resolveAiMode() === 'gemini'
           ? `Transcribed & structured with Gemini (${env.geminiModel}) from ${initial.storageBackend}.`
           : `Transcribed via Amazon Transcribe & structured with Amazon Bedrock (${env.bedrockModelId}).`,
