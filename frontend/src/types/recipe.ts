@@ -189,6 +189,7 @@ export interface DashboardSummaryResponse {
 export interface BackendHealthResponse {
   ok: boolean;
   service: string;
+  aiMode?: 'aws' | 'gemini' | 'groq' | 'hybrid-fast' | 'demo';
   storageBackend: 'aws-s3' | 'local-vault';
   databaseBackend: 'dynamodb' | 'sqlite';
   awsConfigured: {
@@ -197,12 +198,14 @@ export interface BackendHealthResponse {
     eventBridge: boolean;
     transcribe: boolean;
     bedrock: boolean;
+    gemini?: boolean;
+    groq?: boolean;
     cognito: boolean;
   };
   simulationMode: {
     transcription: string;
     extraction: string;
-  };
+  } | null;
 }
 
 export interface CreateUploadUrlRequest {

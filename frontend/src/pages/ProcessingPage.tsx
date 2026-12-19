@@ -333,7 +333,9 @@ export function ProcessingPage() {
                   Recipe Ready
                 </p>
                 <p className="mt-0.5 font-serif text-lg font-semibold text-tamarind">
-                  View your structured recipe, demo transcript, and original audio playback.
+                  {isLivePipeline
+                    ? 'View your structured cookbook card, verbatim transcript, and original audio playback.'
+                    : 'View your structured recipe, demo transcript, and original audio playback.'}
                 </p>
               </div>
               <button

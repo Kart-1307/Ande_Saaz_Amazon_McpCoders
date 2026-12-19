@@ -213,8 +213,26 @@ export function DashboardPage() {
           },
           {
             label: 'Pipeline Mode',
-            textValue: 'Demo',
-            sub: 'Transcription & AI simulated',
+            textValue:
+              health?.aiMode === 'hybrid-fast'
+                ? 'Hybrid Fast'
+                : health?.aiMode === 'gemini'
+                ? 'Gemini Live'
+                : health?.aiMode === 'groq'
+                ? 'Groq Live'
+                : health?.aiMode === 'aws'
+                ? 'AWS Live'
+                : 'Demo',
+            sub:
+              health?.aiMode === 'hybrid-fast'
+                ? 'Gemini Audio + Groq Fast + AWS'
+                : health?.aiMode === 'gemini'
+                ? 'Gemini multimodal + AWS'
+                : health?.aiMode === 'groq'
+                ? 'Groq Whisper + Fast AI'
+                : health?.aiMode === 'aws'
+                ? 'Transcribe + Bedrock + AWS'
+                : 'Transcription & AI simulated',
             icon: Activity,
             accent: 'bg-parchment-deep text-tamarind',
           },
