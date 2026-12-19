@@ -35,6 +35,14 @@ interface GeminiImageResponse {
   }>;
 }
 
+interface CloudflareWorkersAiImageResponse {
+  success?: boolean;
+  result?: {
+    image?: string;
+  };
+  errors?: Array<{ message?: string }>;
+}
+
 function extFromMime(mimeType: string): string {
   const lower = mimeType.toLowerCase();
   if (lower.includes('png')) return 'png';
@@ -42,11 +50,29 @@ function extFromMime(mimeType: string): string {
   return 'jpg';
 }
 
+function seedFromId(value: string): number {
+  let hash = 0;
+  for (let i = 0; i < value.length; i++) {
+    hash = (hash * 31 + value.charCodeAt(i)) >>> 0;
+  }
+  return hash % 1000000;
+}
+
+function detectImageMime(buffer: Buffer, headerMime?: string): string {
+  if (buffer.byteLength >= 4 && buffer[0] === 0x89 && buffer[1] === 0x50) {
+    return 'image/png';
+  }
+  if (headerMime && headerMime.startsWith('image/')) {
+    return headerMime;
+  }
+  return 'image/jpeg';
+}
+
 /**
  * Generates real-time, watermark-free dish photography from the spoken recipe's structured prompt
  * and archives it in private Amazon S3 / storage.
- * Uses Hugging Face Inference (FLUX.1-schnell -> SDXL fallback) when HF_API_TOKEN is set,
- * or Gemini Image when GEMINI_IMAGE_ENABLED=true. Returns null cleanly when neither is enabled.
+ * Priority: Gemini Image (when GEMINI_IMAGE_ENABLED=true) -> Cloudflare Workers AI (FLUX.1-schnell)
+ * -> Hugging Face Inference (if HF_API_TOKEN set). Returns null cleanly when none succeed.
  */
 export class RecipeImageService implements IRecipeImageService {
   constructor(private readonly storage: AudioStorageService) {}
@@ -103,7 +129,83 @@ export class RecipeImageService implements IRecipeImageService {
           };
         }
       } catch {
-        // Fall through to next model / provider
+        // Fall through cleanly
+      }
+    }
+    return null;
+  }
+
+  private async tryCloudflareWorkersAi(
+    prompt: string,
+    seed: number
+  ): Promise<{ buffer: Buffer; mimeType: string; providerLabel: string } | null> {
+    if (!env.cloudflareAccountId || !env.cloudflareApiToken) return null;
+
+    const models = [
+      ...new Set([
+        env.cloudflareImageModel,
+        '@cf/black-forest-labs/flux-1-schnell',
+        '@cf/stabilityai/stable-diffusion-xl-base-1.0',
+      ]),
+    ].filter(Boolean);
+
+    const boundedPrompt = prompt.slice(0, 2000);
+
+    for (const model of models) {
+      try {
+        const url = `https://api.cloudflare.com/client/v4/accounts/${encodeURIComponent(
+          env.cloudflareAccountId
+        )}/ai/run/${model}`;
+        const isFlux = model.toLowerCase().includes('flux');
+        const payload = isFlux
+          ? { prompt: boundedPrompt, steps: env.cloudflareImageSteps, seed }
+          : { prompt: boundedPrompt };
+
+        const res = await fetch(url, {
+          method: 'POST',
+          headers: {
+            Authorization: `Bearer ${env.cloudflareApiToken}`,
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify(payload),
+          signal: AbortSignal.timeout(12500),
+        });
+
+        const ct = (res.headers.get('content-type') || '').split(';')[0].trim().toLowerCase();
+        if (!res.ok) {
+          logStructured('WARN', 'Cloudflare Workers AI image model returned non-OK', {
+            model,
+            status: res.status,
+          });
+          continue;
+        }
+
+        if (ct.startsWith('image/')) {
+          const buf = Buffer.from(await res.arrayBuffer());
+          if (buf.byteLength < 2048) continue;
+          return {
+            buffer: buf,
+            mimeType: detectImageMime(buf, ct),
+            providerLabel: `Cloudflare Workers AI (${model.split('/').pop() || model})`,
+          };
+        }
+
+        const data = (await res.json()) as CloudflareWorkersAiImageResponse;
+        const b64 = data.result?.image;
+        if (b64) {
+          const buf = Buffer.from(b64, 'base64');
+          if (buf.byteLength < 2048) continue;
+          return {
+            buffer: buf,
+            mimeType: detectImageMime(buf),
+            providerLabel: `Cloudflare Workers AI (${model.split('/').pop() || model})`,
+          };
+        }
+      } catch (err) {
+        logStructured('WARN', 'Cloudflare Workers AI image request failed cleanly', {
+          model,
+          error: err instanceof Error ? err.message : 'Request failed',
+        });
       }
     }
     return null;
@@ -141,13 +243,7 @@ export class RecipeImageService implements IRecipeImageService {
           }
         );
         const mime = (res.headers.get('content-type') || 'image/jpeg').split(';')[0].trim();
-        if (!res.ok || !mime.startsWith('image/')) {
-          logStructured('WARN', 'Hugging Face image model returned non-image response', {
-            model,
-            status: res.status,
-          });
-          continue;
-        }
+        if (!res.ok || !mime.startsWith('image/')) continue;
         const buf = Buffer.from(await res.arrayBuffer());
         if (buf.byteLength < 2048) continue;
         return {
@@ -155,11 +251,8 @@ export class RecipeImageService implements IRecipeImageService {
           mimeType: mime,
           providerLabel: `Hugging Face (${model.split('/').pop() || model})`,
         };
-      } catch (err) {
-        logStructured('WARN', 'Hugging Face image attempt failed cleanly', {
-          model,
-          error: err instanceof Error ? err.message : 'Request failed',
-        });
+      } catch {
+        // Fall through cleanly
       }
     }
     return null;
@@ -171,14 +264,18 @@ export class RecipeImageService implements IRecipeImageService {
     if (!this.storage.writeObject) return null;
 
     const hasGemini = Boolean(env.geminiImageEnabled && env.geminiApiKey);
+    const hasCloudflare = Boolean(env.cloudflareAccountId && env.cloudflareApiToken);
     const hasHf = Boolean(env.hfApiToken);
-    if (!hasGemini && !hasHf) {
+    if (!hasGemini && !hasCloudflare && !hasHf) {
       return null;
     }
 
     const prompt = this.buildPrompt(request);
+    const seed = seedFromId(request.recipeId);
     const candidate =
-      (await this.tryGeminiImage(prompt)) || (await this.tryHuggingFace(prompt));
+      (await this.tryGeminiImage(prompt)) ||
+      (await this.tryCloudflareWorkersAi(prompt, seed)) ||
+      (await this.tryHuggingFace(prompt));
 
     if (!candidate) {
       logStructured('WARN', 'No AI dish image generated; displaying clean Dish Crest Card', {

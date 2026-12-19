@@ -657,6 +657,8 @@ test('RecipeImageService skips Gemini Image on free tier and generates via Huggi
   const prev = {
     geminiKey: env.geminiApiKey,
     geminiImgEnabled: env.geminiImageEnabled,
+    cfAccount: env.cloudflareAccountId,
+    cfToken: env.cloudflareApiToken,
     hfToken: env.hfApiToken,
     hfModel: env.hfImageModel,
     fetch: globalThis.fetch,
@@ -665,6 +667,8 @@ test('RecipeImageService skips Gemini Image on free tier and generates via Huggi
   try {
     env.geminiApiKey = 'free-tier-key';
     env.geminiImageEnabled = false;
+    env.cloudflareAccountId = '';
+    env.cloudflareApiToken = '';
     env.hfApiToken = 'hf_test_token';
     env.hfImageModel = 'black-forest-labs/FLUX.1-schnell';
 
@@ -709,6 +713,8 @@ test('RecipeImageService skips Gemini Image on free tier and generates via Huggi
   } finally {
     env.geminiApiKey = prev.geminiKey;
     env.geminiImageEnabled = prev.geminiImgEnabled;
+    env.cloudflareAccountId = prev.cfAccount;
+    env.cloudflareApiToken = prev.cfToken;
     env.hfApiToken = prev.hfToken;
     env.hfImageModel = prev.hfModel;
     globalThis.fetch = prev.fetch;
@@ -934,12 +940,16 @@ test('RecipeImageService returns null cleanly with zero external calls when no i
   const imageSvc = new RecipeImageService(storage);
   const prev = {
     geminiImgEnabled: env.geminiImageEnabled,
+    cfAccount: env.cloudflareAccountId,
+    cfToken: env.cloudflareApiToken,
     hfToken: env.hfApiToken,
     fetch: globalThis.fetch,
   };
 
   try {
     env.geminiImageEnabled = false;
+    env.cloudflareAccountId = '';
+    env.cloudflareApiToken = '';
     env.hfApiToken = '';
     let fetchCalled = false;
     globalThis.fetch = (async () => {
@@ -958,6 +968,75 @@ test('RecipeImageService returns null cleanly with zero external calls when no i
     assert.equal(res, null);
   } finally {
     env.geminiImageEnabled = prev.geminiImgEnabled;
+    env.cloudflareAccountId = prev.cfAccount;
+    env.cloudflareApiToken = prev.cfToken;
+    env.hfApiToken = prev.hfToken;
+    globalThis.fetch = prev.fetch;
+    fs.rmSync(tempDir, { recursive: true, force: true });
+  }
+});
+
+test('RecipeImageService generates real-time JPEG via Cloudflare Workers AI FLUX.1-schnell', async () => {
+  const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'andaaz-se-cf-'));
+  const storage = new LocalAudioStorageService(tempDir);
+  const imageSvc = new RecipeImageService(storage);
+  const prev = {
+    geminiImgEnabled: env.geminiImageEnabled,
+    cfAccount: env.cloudflareAccountId,
+    cfToken: env.cloudflareApiToken,
+    cfModel: env.cloudflareImageModel,
+    hfToken: env.hfApiToken,
+    fetch: globalThis.fetch,
+  };
+
+  try {
+    env.geminiImageEnabled = false;
+    env.cloudflareAccountId = 'cf_acct_123';
+    env.cloudflareApiToken = 'cf_tok_secret';
+    env.cloudflareImageModel = '@cf/black-forest-labs/flux-1-schnell';
+    env.hfApiToken = '';
+
+    const fakeJpeg = Buffer.alloc(3072, 0xaa);
+    let cfCalledUrl = '';
+    let cfAuthHeader = '';
+
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      cfCalledUrl = String(input);
+      const hdrs = (init?.headers || {}) as Record<string, string>;
+      cfAuthHeader = hdrs.Authorization || '';
+      return new Response(
+        JSON.stringify({
+          success: true,
+          result: { image: fakeJpeg.toString('base64') },
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      );
+    }) as typeof fetch;
+
+    const stored = await imageSvc.generateAndStoreRecipeImage({
+      userId: 3,
+      recipeId: 'rec_cf_sambar',
+      dishName: 'South Indian Sambar',
+      ingredients: ['Toor dal', 'Drumstick', 'Tamarind'],
+    });
+
+    assert.match(
+      cfCalledUrl,
+      /api\.cloudflare\.com\/client\/v4\/accounts\/cf_acct_123\/ai\/run\/@cf\/black-forest-labs\/flux-1-schnell/
+    );
+    assert.equal(cfAuthHeader, 'Bearer cf_tok_secret');
+    assert.ok(stored);
+    assert.equal(stored.imageS3Key, 'recipe-images/user-3/rec_cf_sambar.jpg');
+    assert.match(stored.providerLabel, /Cloudflare Workers AI/i);
+
+    const check = await storage.verifyObjectExists(stored.imageS3Key);
+    assert.equal(check.exists, true);
+    assert.equal(check.sizeBytes, 3072);
+  } finally {
+    env.geminiImageEnabled = prev.geminiImgEnabled;
+    env.cloudflareAccountId = prev.cfAccount;
+    env.cloudflareApiToken = prev.cfToken;
+    env.cloudflareImageModel = prev.cfModel;
     env.hfApiToken = prev.hfToken;
     globalThis.fetch = prev.fetch;
     fs.rmSync(tempDir, { recursive: true, force: true });
