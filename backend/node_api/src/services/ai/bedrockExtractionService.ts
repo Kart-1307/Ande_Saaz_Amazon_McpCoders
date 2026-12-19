@@ -144,7 +144,6 @@ export const structuredRecipeSchema = z.object({
   servings: z.string().nullable().optional(),
   prepTime: z.string().nullable().optional(),
   cookTime: z.string().nullable().optional(),
-  imagePrompt: z.string().nullable().optional(),
   ingredients: z
     .array(
       z.object({
@@ -339,10 +338,6 @@ export function parseStructuredRecipeCandidate(raw: unknown): StructuredRecipe {
     servings: typeof obj.servings === 'string' && obj.servings.trim() ? obj.servings.trim() : null,
     prepTime: typeof obj.prepTime === 'string' && obj.prepTime.trim() ? obj.prepTime.trim() : null,
     cookTime: typeof obj.cookTime === 'string' && obj.cookTime.trim() ? obj.cookTime.trim() : null,
-    imagePrompt:
-      typeof obj.imagePrompt === 'string' && obj.imagePrompt.trim()
-        ? obj.imagePrompt.trim()
-        : null,
     ingredients,
     steps,
     cookingTips: asStringArray(obj.cookingTips),
@@ -363,7 +358,6 @@ Convert the oral recipe transcript into a single valid JSON object matching Stru
   "servings": string | null,
   "prepTime": string | null,
   "cookTime": string | null,
-  "imagePrompt": string,
   "ingredients": [{ "name": string, "group": string | null, "spokenQuantity": string, "beginnerEstimate": string | null, "isVague": boolean, "provenance": "explicit" | "ai_organized" }],
   "steps": [{ "stepNumber": number, "instruction": string, "sensoryCues": string[], "explicitTiming": string | null, "beginnerTimingHint": string | null, "provenance": "explicit" | "ai_organized" }],
   "cookingTips": string[],
@@ -380,7 +374,7 @@ CRITICAL TRANSLATION, COMPLETENESS & ANTI-HALLUCINATION RULES:
 4. VAGUE QUANTITIES & BEGINNER ESTIMATES: When the speaker uses qualitative/vague quantities ('some', 'a little', 'konjam', 'thoda sa', 'oru naalu slice', 'oru kai alavu', 'கொஞ்சம்', 'தேவையான அளவு', 'pinch', 'to taste') or omits a quantity, set isVague: true and keep the concise spoken phrase or "not specified" in spokenQuantity. ALWAYS provide a practical calibrated measurement in "beginnerEstimate" for every ingredient (prefix with "~").
 5. CLEAN READABLE TIMINGS: Format spoken durations in "explicitTiming" cleanly with standard English numerals/units (e.g. "1 hour", "5–6 mins", "10 mins" — even when spoken as "10 நிமிஷம்" or "5 டு 6 மினிட்ஸ்"). Set explicitTiming to null unless spoken; when null, provide a helpful estimate in "beginnerTimingHint".
 6. BILINGUAL GLOSSES: Only include genuinely cultural or regional culinary terms/idioms (e.g. "மணக்க மணக்க" -> "Aromatic / fragrant", "கை அளவு" -> "Handful estimate"), NOT phonetic English loanwords like "சால்ட்" -> "Salt". Avoid duplicate entries across culturalExpressions and bilingualGlosses.
-7. GROUPING & IMAGE PROMPT: Group ingredients cleanly when the dish has stages (e.g. "Marinade", "Tempering & Whole Spices", "Gravy & Garnish"). Provide a vivid 1-sentence editorial overhead food photography "imagePrompt" focusing strictly on ONLY the hero dish itself in a close-up bowl/pot with explicit visual exclusions so side items never dominate (e.g., for Sambar: "Close-up overhead bowl of steaming South Indian Sambar with drumsticks and vegetables; NO dosa, NO idli, NO large side plates"; for Fish Curry: "South Indian tamarind fish curry showing distinct fish steaks/slices with curry leaves in a clay pot; NO butter cream, NO chicken"; NO text/watermarks).
+7. GROUPING: Group ingredients cleanly when the dish has stages (e.g. "Marinade", "Tempering & Whole Spices", "Gravy & Garnish") or leave group null for simple dishes.
 8. Return ONLY raw JSON with no markdown commentary.`;
 
 export const AUDIT_SYSTEM_PROMPT = `You are an anti-hallucination auditor verifying a StructuredRecipe JSON against the original spoken transcript.
@@ -388,7 +382,7 @@ export const AUDIT_SYSTEM_PROMPT = `You are an anti-hallucination auditor verify
 1. Check every spokenQuantity against the transcript (honoring English and Tamil/Hindi number words and units). Replace any invented numeric measurement not present in the transcript with "not specified" and set isVague: true.
 2. Ensure vague spoken terms (some, a little, konjam, thoda sa, handful, not specified, to taste) have isVague: true.
 3. Verify all ingredients[].name and steps[].instruction are clean English with zero phonetic Tamil/Hindi transliterations of English words (convert "சால்ட்" -> "Salt", etc.).
-4. Keep "beginnerEstimate", "beginnerTimingHint", ingredient "group", "servings", "prepTime", "cookTime", "imagePrompt", and "suggestedCategory" populated.
+4. Keep "beginnerEstimate", "beginnerTimingHint", ingredient "group", "servings", "prepTime", "cookTime", and "suggestedCategory" populated.
 5. Ensure unstated heat levels, implied liquids, and omitted quantities appear in missingInformation.
 6. Return ONLY valid JSON matching StructuredRecipe.`;
 
@@ -673,7 +667,6 @@ export function auditStructuredRecipeDeterministically(
     servings: recipe.servings?.trim() || null,
     prepTime: recipe.prepTime?.trim() || null,
     cookTime: recipe.cookTime?.trim() || null,
-    imagePrompt: recipe.imagePrompt?.trim() || null,
     ingredients: auditedIngredients,
     steps: auditedSteps,
     cookingTips: recipe.cookingTips,

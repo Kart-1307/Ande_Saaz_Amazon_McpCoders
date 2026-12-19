@@ -70,7 +70,6 @@ export interface StructuredRecipe {
   servings?: string | null;
   prepTime?: string | null;
   cookTime?: string | null;
-  imagePrompt?: string | null;
   ingredients: Ingredient[];
   steps: RecipeStep[];
   cookingTips: string[];

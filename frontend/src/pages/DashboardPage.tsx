@@ -15,7 +15,7 @@ import {
 } from 'lucide-react';
 import { checkApiHealth, getDashboardSummary } from '../api/client';
 import { useAuth } from '../auth';
-import { DishCoverVisual, getCategoryMeta, getRecipeVisual } from '../components/CategoryVisual';
+import { getCategoryMeta } from '../components/CategoryVisual';
 import {
   AmbientKitchenBackdrop,
   AnimatedCounter,
@@ -433,12 +433,7 @@ export function DashboardPage() {
         ) : (
           <div className="mt-5 grid gap-5 sm:grid-cols-2 lg:grid-cols-3">
             {summary.recentRecipes.map((item, idx) => {
-              const meta = getRecipeVisual(
-                item.category,
-                [item.title, item.dishName, item.summary].filter(Boolean).join(' '),
-                undefined,
-                item.imageUrl
-              );
+              const meta = getCategoryMeta(item.category);
               const isProcessing =
                 item.status !== 'READY' &&
                 item.status !== 'FAILED' &&
@@ -460,53 +455,50 @@ export function DashboardPage() {
                     liftY={-6}
                     float
                     floatDelay={idx * 0.35}
-                    className="h-full overflow-hidden rounded-[26px] border border-clay bg-[#FFFDF8] shadow-warm transition-shadow hover:border-terracotta/50 hover:shadow-xl"
+                    className="flex h-full flex-col overflow-hidden rounded-[26px] border border-clay bg-[#FFFDF8] shadow-warm transition-shadow hover:border-terracotta/50 hover:shadow-xl"
                   >
-                    <Link to={target} className="group flex h-full flex-col">
-                      <div className="relative h-40 overflow-hidden sm:h-44">
-                        <DishCoverVisual
-                          src={meta.image}
-                          alt={item.title || item.category}
-                          category={item.category}
-                          accent={meta.accent}
-                          className="h-full w-full object-cover transition-transform duration-500 group-hover:scale-105"
-                        />
-                        <div className="pointer-events-none absolute inset-x-0 bottom-0 h-14 bg-gradient-to-t from-tamarind/60 to-transparent" />
-                        <div className="absolute bottom-2.5 left-3.5 right-3.5 flex items-center justify-between gap-2">
-                          <span className="rounded-full bg-white/95 px-2.5 py-0.5 text-[10px] font-bold text-tamarind shadow-sm">
-                            {item.category}
-                          </span>
-                          <span className="rounded-full bg-tamarind/80 px-2.5 py-0.5 text-[10px] font-semibold text-white">
+                    <div className={`h-1.5 w-full ${meta.stripeClass}`} />
+                    <Link to={target} className="group flex flex-1 flex-col justify-between p-5">
+                      <div>
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <RecipeStatusBadge status={item.status} />
+                          <span className="rounded-full bg-tamarind px-2.5 py-0.5 text-[10px] font-semibold text-white">
                             {item.languageMode}
                           </span>
                         </div>
+                        <div className="mt-2.5 flex flex-wrap items-center gap-2 text-[11px] font-semibold text-tamarind-muted">
+                          <span className={`rounded-full px-2.5 py-0.5 text-[10px] font-bold ${meta.badgeClass}`}>
+                            {item.category}
+                          </span>
+                          <span>
+                            {new Date(item.createdAt).toLocaleDateString(undefined, {
+                              month: 'short',
+                              day: 'numeric',
+                              year: 'numeric',
+                            })}
+                          </span>
+                        </div>
+                        <h3 className="mt-3 font-serif text-xl font-bold leading-snug text-tamarind transition-colors group-hover:text-terracotta">
+                          {item.title}
+                        </h3>
+                        <p className="mt-1.5 flex items-center gap-1.5 text-xs font-medium text-tamarind-muted">
+                          <User className="h-3.5 w-3.5 text-terracotta" />
+                          {item.speakerName}
+                        </p>
+                        {item.summary && (
+                          <p className="mt-2.5 line-clamp-3 text-xs leading-relaxed text-tamarind-muted">
+                            {item.summary}
+                          </p>
+                        )}
                       </div>
 
-                      <div className="flex flex-1 flex-col justify-between p-5">
-                        <div>
-                          <RecipeStatusBadge status={item.status} />
-                          <h3 className="mt-3 font-serif text-xl font-bold text-tamarind transition-colors group-hover:text-terracotta">
-                            {item.title}
-                          </h3>
-                          <p className="mt-1 flex items-center gap-1.5 text-xs font-medium text-tamarind-muted">
-                            <User className="h-3.5 w-3.5 text-terracotta" />
-                            {item.speakerName}
-                          </p>
-                          {item.summary && (
-                            <p className="mt-2.5 line-clamp-2 text-xs leading-relaxed text-tamarind-muted">
-                              {item.summary}
-                            </p>
-                          )}
-                        </div>
-
-                        <div className="mt-4 flex items-center justify-between border-t border-clay pt-3 text-xs font-bold text-terracotta">
-                          <span>
-                            {item.ingredientCount ?? 0} ingredients · {item.stepCount ?? 0} steps
-                          </span>
-                          <span className="inline-flex items-center gap-1 transition-transform group-hover:translate-x-1">
-                            Open <ArrowRight className="h-3.5 w-3.5" />
-                          </span>
-                        </div>
+                      <div className="mt-4 flex items-center justify-between border-t border-clay pt-3 text-xs font-bold text-terracotta">
+                        <span>
+                          {item.ingredientCount ?? 0} ingredients · {item.stepCount ?? 0} steps
+                        </span>
+                        <span className="inline-flex items-center gap-1 transition-transform group-hover:translate-x-1">
+                          Open <ArrowRight className="h-3.5 w-3.5" />
+                        </span>
                       </div>
                     </Link>
                   </TiltCard>

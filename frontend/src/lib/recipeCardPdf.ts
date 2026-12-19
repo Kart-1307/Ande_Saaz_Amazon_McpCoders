@@ -5,7 +5,6 @@ import type { Ingredient, RecipeRecord } from '../types/recipe';
 interface PdfExportOptions {
   record: RecipeRecord;
   dishTitle: string;
-  imageUrl: string | null;
   showBeginnerGuide: boolean;
   groundingPct: number;
 }
@@ -26,31 +25,6 @@ function safeFileSlug(title: string): string {
     .replace(/^-+|-+$/g, '')
     .slice(0, 60);
   return cleaned || 'andaaz-se-recipe';
-}
-
-async function fetchAsDataUrl(url: string): Promise<string | null> {
-  if (!url) return null;
-  if (url.startsWith('data:')) return url;
-  try {
-    const isRelative = url.startsWith('/');
-    const response = await fetch(url, isRelative ? undefined : { mode: 'cors' });
-    if (!response.ok) return null;
-    const blob = await response.blob();
-    if (!blob.size) return null;
-    return await new Promise<string | null>((resolve) => {
-      const reader = new FileReader();
-      reader.onloadend = () => resolve(typeof reader.result === 'string' ? reader.result : null);
-      reader.onerror = () => resolve(null);
-      reader.readAsDataURL(blob);
-    });
-  } catch {
-    return null;
-  }
-}
-
-async function resolveSafeImageDataUrl(primaryUrl: string | null): Promise<string | null> {
-  if (!primaryUrl) return null;
-  return fetchAsDataUrl(primaryUrl);
 }
 
 function groupIngredients(ingredients: Ingredient[]): Array<{ group: string; items: Ingredient[] }> {
@@ -100,15 +74,14 @@ function renderIngredientRowHtml(ing: Ingredient, showBeginnerGuide: boolean): s
 }
 
 /**
- * Generates and downloads a standardized, clean A4 cookbook PDF recipe card.
- * Flows ingredients and steps continuously so Page 1 is never left blank and no line clips across pages.
+ * Generates and downloads a clean, typography-first A4 cookbook PDF recipe card.
+ * Uses full-width masthead typography plus flowing 2-column ingredients & sequential steps.
  */
 export async function downloadRecipeCardPdf(
   options: PdfExportOptions
 ): Promise<{ fileName: string; sizeBytes: number }> {
-  const { record, dishTitle, imageUrl, showBeginnerGuide, groundingPct } = options;
+  const { record, dishTitle, showBeginnerGuide, groundingPct } = options;
   const structured = record.structuredRecipe;
-  const safeImageData = await resolveSafeImageDataUrl(imageUrl);
   const grouped = structured ? groupIngredients(structured.ingredients) : [];
 
   const host = document.createElement('div');
@@ -123,7 +96,7 @@ export async function downloadRecipeCardPdf(
   try {
     const blocks: HTMLDivElement[] = [];
 
-    // 1. Compact Standardized Masthead
+    // 1. Full-Width Editorial Cookbook Masthead (pure typography, zero image box)
     const metaPills = [
       `${structured?.ingredients.length ?? 0} Ingredients`,
       `${structured?.steps.length ?? 0} Steps`,
@@ -133,47 +106,39 @@ export async function downloadRecipeCardPdf(
       `${groundingPct}% Spoken Grounded`,
     ].filter((x): x is string => Boolean(x));
 
-    const imageHtml = safeImageData
-      ? `<div style="width:220px;height:148px;border-radius:12px;overflow:hidden;border:1px solid #DFD3C3;flex-shrink:0;background:#F5EFE4;">
-           <img src="${safeImageData}" style="width:100%;height:100%;object-fit:cover;display:block;" />
-         </div>`
-      : '';
-
     blocks.push(
       buildSectionElement(`
-        <div style="border:1.5px solid #DFD3C3;border-radius:14px;padding:16px 20px;background:#FFFDF8;">
-          <div style="display:flex;align-items:center;justify-content:space-between;gap:18px;">
-            <div style="flex:1;min-width:0;">
-              <div style="display:flex;flex-wrap:wrap;gap:6px;margin-bottom:7px;font-family:'Segoe UI',sans-serif;">
-                <span style="background:#F7EFE4;border:1px solid #DFD3C3;color:#2D1F18;border-radius:999px;padding:2px 9px;font-size:9.5px;font-weight:700;">${escapeHtml(record.category)}</span>
-                <span style="background:#2D1F18;color:#FFFFFF;border-radius:999px;padding:2px 9px;font-size:9.5px;font-weight:700;">${escapeHtml(record.languageMode)}</span>
-                <span style="background:#E6F2EC;color:#2E5A44;border-radius:999px;padding:2px 9px;font-size:9.5px;font-weight:700;">Andaaz Se Cookbook Card</span>
-              </div>
-              <h1 style="margin:0;font-size:25px;line-height:1.18;font-weight:700;color:#2D1F18;">${escapeHtml(dishTitle)}</h1>
-              <div style="margin-top:4px;font-family:'Segoe UI',sans-serif;font-size:10.5px;font-weight:700;letter-spacing:0.08em;text-transform:uppercase;color:#B84C28;">
-                Preserved from ${escapeHtml(record.speakerName)}'s voice
-              </div>
-              ${
-                structured?.summary
-                  ? `<p style="margin:7px 0 0;font-family:'Segoe UI',sans-serif;font-size:12px;line-height:1.45;color:#624E42;">${escapeHtml(structured.summary)}</p>`
-                  : ''
-              }
-              <div style="display:flex;flex-wrap:wrap;gap:5px;margin-top:9px;font-family:'Segoe UI',sans-serif;">
-                ${metaPills
-                  .map(
-                    (pill) =>
-                      `<span style="background:#FAF4EA;border:1px solid #DFD3C3;border-radius:999px;padding:2.5px 8.5px;font-size:10px;font-weight:700;color:#2D1F18;">${escapeHtml(pill)}</span>`
-                  )
-                  .join('')}
-              </div>
+        <div style="border:1.5px solid #DFD3C3;border-top:4px solid #C75D38;border-radius:14px;padding:18px 22px;background:#FFFDF8;">
+          <div style="display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:8px;margin-bottom:8px;font-family:'Segoe UI',sans-serif;">
+            <div style="display:flex;flex-wrap:wrap;gap:6px;">
+              <span style="background:#F7EFE4;border:1px solid #DFD3C3;color:#2D1F18;border-radius:999px;padding:2.5px 10px;font-size:9.5px;font-weight:700;">${escapeHtml(record.category)}</span>
+              <span style="background:#2D1F18;color:#FFFFFF;border-radius:999px;padding:2.5px 10px;font-size:9.5px;font-weight:700;">${escapeHtml(record.languageMode)}</span>
+              <span style="background:#E6F2EC;color:#2E5A44;border-radius:999px;padding:2.5px 10px;font-size:9.5px;font-weight:700;">Andaaz Se Heirloom Card</span>
             </div>
-            ${imageHtml}
+            <span style="font-size:10px;color:#6E5A4D;font-weight:600;">${escapeHtml(new Date(record.createdAt).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' }))}</span>
+          </div>
+          <h1 style="margin:0;font-size:27px;line-height:1.18;font-weight:700;color:#2D1F18;">${escapeHtml(dishTitle)}</h1>
+          <div style="margin-top:5px;font-family:'Segoe UI',sans-serif;font-size:10.5px;font-weight:700;letter-spacing:0.08em;text-transform:uppercase;color:#B84C28;">
+            Preserved from ${escapeHtml(record.speakerName)}'s voice
+          </div>
+          ${
+            structured?.summary
+              ? `<p style="margin:9px 0 0;font-family:'Segoe UI',sans-serif;font-size:12.5px;line-height:1.5;color:#5A463A;">${escapeHtml(structured.summary)}</p>`
+              : ''
+          }
+          <div style="display:flex;flex-wrap:wrap;gap:6px;margin-top:11px;padding-top:10px;border-top:1px solid #EDE3D5;font-family:'Segoe UI',sans-serif;">
+            ${metaPills
+              .map(
+                (pill) =>
+                  `<span style="background:#FAF4EA;border:1px solid #DFD3C3;border-radius:999px;padding:3px 9.5px;font-size:10px;font-weight:700;color:#2D1F18;">${escapeHtml(pill)}</span>`
+              )
+              .join('')}
           </div>
         </div>
       `)
     );
 
-    // 2. Standardized Flowing Ingredients (2-column compact row chunks so Page 1 ALWAYS fills cleanly)
+    // 2. Flowing 2-Column Ingredients Checklist
     if (structured && structured.ingredients.length > 0) {
       const flatRows: Array<{ groupHeader?: string; item: Ingredient }> = [];
       for (const grp of grouped) {
@@ -196,7 +161,6 @@ export async function downloadRecipeCardPdf(
         `)
       );
 
-      // Pair items cleanly into 2-column rows in small chunks of 6 items (3 row-pairs per slice)
       const sliceSize = 6;
       for (let i = 0; i < flatRows.length; i += sliceSize) {
         const chunk = flatRows.slice(i, i + sliceSize);
@@ -221,7 +185,7 @@ export async function downloadRecipeCardPdf(
       }
     }
 
-    // 3. Standardized Preparation Method Header + Continuous Step Blocks (no awkward bordered split cards)
+    // 3. Continuous Step-by-Step Method
     if (structured && structured.steps.length > 0) {
       blocks.push(
         buildSectionElement(`
@@ -329,7 +293,6 @@ export async function downloadRecipeCardPdf(
       const canvas = await html2canvas(block, {
         scale: 2,
         backgroundColor: '#FFFDF8',
-        useCORS: true,
         logging: false,
       });
 

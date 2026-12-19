@@ -51,21 +51,6 @@ export const env = {
     process.env.GEMINI_MODEL ||
     'gemini-3.5-flash-lite'
   ).trim(),
-  geminiImageModel: (process.env.GEMINI_IMAGE_MODEL || 'gemini-2.5-flash-image').trim(),
-  geminiImageEnabled: process.env.GEMINI_IMAGE_ENABLED === 'true',
-  hfApiToken: (process.env.HF_API_TOKEN || '').trim(),
-  hfImageModel: (
-    process.env.HF_IMAGE_MODEL || 'black-forest-labs/FLUX.1-schnell'
-  ).trim(),
-  cloudflareAccountId: (process.env.CLOUDFLARE_ACCOUNT_ID || '').trim(),
-  cloudflareApiToken: (process.env.CLOUDFLARE_API_TOKEN || '').trim(),
-  cloudflareImageModel: (
-    process.env.CLOUDFLARE_IMAGE_MODEL || '@cf/black-forest-labs/flux-1-schnell'
-  ).trim(),
-  cloudflareImageSteps: Math.min(
-    8,
-    Math.max(1, Number.parseInt(process.env.CLOUDFLARE_IMAGE_STEPS || '6', 10) || 6)
-  ),
   groqApiKey: (
     process.env.GROQ_API_KEY ||
     ((process.env.GEMINI_API_KEY || '').trim().startsWith('gsk_')

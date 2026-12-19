@@ -16,7 +16,7 @@ import {
   X,
 } from 'lucide-react';
 import { deleteRecipe, listRecipes, updateRecipe } from '../api/client';
-import { DishCoverVisual, getRecipeVisual } from '../components/CategoryVisual';
+import { getCategoryMeta } from '../components/CategoryVisual';
 import { AmbientKitchenBackdrop, TiltCard } from '../components/MotionPrimitives';
 import { RecipeStatusBadge } from '../components/RecipeStatusBadge';
 import { RecipeCardSkeletonGrid } from '../components/SkeletonCards';
@@ -321,12 +321,7 @@ export function LibraryPage() {
           <motion.div layout className="grid gap-6 sm:grid-cols-2 lg:grid-cols-3">
             <AnimatePresence mode="popLayout">
               {filtered.map((item, idx) => {
-                const meta = getRecipeVisual(
-                  item.category,
-                  [item.title, item.dishName, item.summary].filter(Boolean).join(' '),
-                  undefined,
-                  item.imageUrl
-                );
+                const meta = getCategoryMeta(item.category);
                 const isProcessing =
                   item.status !== 'READY' &&
                   item.status !== 'FAILED' &&
@@ -355,24 +350,7 @@ export function LibraryPage() {
                       floatDelay={(idx % 4) * 0.35}
                       className="group flex h-full flex-col overflow-hidden rounded-[26px] border border-clay bg-[#FFFDF8] shadow-warm transition-shadow hover:border-terracotta/50 hover:shadow-xl"
                     >
-                      <Link to={targetRoute} className="relative block h-44 overflow-hidden sm:h-48">
-                        <DishCoverVisual
-                          src={meta.image}
-                          alt={item.title || item.category}
-                          category={item.category}
-                          accent={meta.accent}
-                          className="h-full w-full object-cover transition-transform duration-500 group-hover:scale-105"
-                        />
-                        <div className="pointer-events-none absolute inset-x-0 bottom-0 h-16 bg-gradient-to-t from-tamarind/65 to-transparent" />
-                        <div className="absolute bottom-2.5 left-3.5 right-3.5 flex items-center justify-between gap-2">
-                          <span className="rounded-full bg-white/95 px-2.5 py-0.5 text-[10px] font-bold text-tamarind shadow-sm">
-                            {item.category}
-                          </span>
-                          <span className="rounded-full bg-tamarind/85 px-2.5 py-0.5 text-[10px] font-semibold text-white">
-                            {item.languageMode}
-                          </span>
-                        </div>
-                      </Link>
+                      <div className={`h-1.5 w-full ${meta.stripeClass}`} />
 
                       <div className="flex flex-1 flex-col justify-between p-5">
                         <div>
@@ -387,22 +365,35 @@ export function LibraryPage() {
                             </span>
                           </div>
 
+                          <div className="mt-2.5 flex flex-wrap items-center gap-1.5">
+                            <span className={`rounded-full px-2.5 py-0.5 text-[10px] font-bold ${meta.badgeClass}`}>
+                              {item.category}
+                            </span>
+                            <span className="rounded-full bg-tamarind px-2.5 py-0.5 text-[10px] font-semibold text-white">
+                              {item.languageMode}
+                            </span>
+                          </div>
+
                           <Link to={targetRoute}>
-                            <h2 className="mt-3 font-serif text-xl font-bold text-tamarind transition-colors group-hover:text-terracotta">
+                            <h2 className="mt-3 font-serif text-xl font-bold leading-snug text-tamarind transition-colors group-hover:text-terracotta">
                               {item.title}
                             </h2>
                           </Link>
 
-                          <div className="mt-1 flex items-center gap-1.5 text-xs font-medium text-tamarind-muted">
+                          <div className="mt-1.5 flex items-center gap-1.5 text-xs font-medium text-tamarind-muted">
                             <User className="h-3.5 w-3.5 text-terracotta" />
                             <span>{item.speakerName}</span>
                           </div>
 
                           {item.summary && (
-                            <p className="mt-2.5 line-clamp-2 text-xs leading-relaxed text-tamarind-muted">
+                            <p className="mt-2.5 line-clamp-3 text-xs leading-relaxed text-tamarind-muted">
                               {item.summary}
                             </p>
                           )}
+
+                          <p className="mt-3 text-[11px] font-semibold text-tamarind-muted">
+                            {item.ingredientCount ?? 0} ingredients · {item.stepCount ?? 0} steps
+                          </p>
                         </div>
 
                         <div className="mt-4 flex items-center justify-between border-t border-clay pt-3.5">

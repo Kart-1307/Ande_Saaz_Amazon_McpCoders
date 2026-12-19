@@ -24,7 +24,6 @@ import { SqliteRecipeRepository } from './services/db/sqliteRecipeRepo.js';
 import { EventBridgeService } from './services/events/eventBridgeService.js';
 import { logStructured } from './services/logger.js';
 import { LocalAudioStorageService } from './services/storage/localStorage.js';
-import { RecipeImageService } from './services/images/recipeImageService.js';
 import { S3AudioStorageService } from './services/storage/s3Storage.js';
 
 export function createDefaultDependencies(): ApiDependencies {
@@ -64,7 +63,6 @@ export function createDefaultDependencies(): ApiDependencies {
     transcription,
     extraction,
     eventBridge: new EventBridgeService(),
-    imageService: new RecipeImageService(storage),
   };
 }
 

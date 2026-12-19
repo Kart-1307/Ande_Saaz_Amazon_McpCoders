@@ -22,7 +22,6 @@ import {
 import { GroqExtractionService } from '../src/services/ai/groqAiServices.js';
 import { SqliteRecipeRepository } from '../src/services/db/sqliteRecipeRepo.js';
 import { EventBridgeService } from '../src/services/events/eventBridgeService.js';
-import { RecipeImageService } from '../src/services/images/recipeImageService.js';
 import { SimulatedProcessingPipeline } from '../src/services/processingPipeline.js';
 import { LocalAudioStorageService } from '../src/services/storage/localStorage.js';
 
@@ -629,11 +628,10 @@ test('parseStructuredRecipeCandidate tolerates incomplete or alias bilingualGlos
   assert.equal(normalized.bilingualGlosses?.[0].englishMeaning, 'a little / some');
 });
 
-test('parseStructuredRecipeCandidate preserves ingredient group and imagePrompt', () => {
+test('parseStructuredRecipeCandidate preserves ingredient group', () => {
   const parsed = parseStructuredRecipeCandidate({
     dishName: 'South Indian Rice Congee',
     summary: 'Warm comforting rice porridge.',
-    imagePrompt: 'Overhead photo of steaming rice congee kanji in a clay bowl with pickled mango.',
     ingredients: [
       {
         name: 'Raw rice',
@@ -647,79 +645,6 @@ test('parseStructuredRecipeCandidate preserves ingredient group and imagePrompt'
   });
 
   assert.equal(parsed.ingredients[0].group, 'Base Porridge');
-  assert.match(parsed.imagePrompt || '', /congee/i);
-});
-
-test('RecipeImageService skips Gemini Image on free tier and generates via Hugging Face FLUX without Pollinations', async () => {
-  const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'andaaz-se-img-'));
-  const storage = new LocalAudioStorageService(tempDir);
-  const imageSvc = new RecipeImageService(storage);
-  const prev = {
-    geminiKey: env.geminiApiKey,
-    geminiImgEnabled: env.geminiImageEnabled,
-    cfAccount: env.cloudflareAccountId,
-    cfToken: env.cloudflareApiToken,
-    hfToken: env.hfApiToken,
-    hfModel: env.hfImageModel,
-    fetch: globalThis.fetch,
-  };
-
-  try {
-    env.geminiApiKey = 'free-tier-key';
-    env.geminiImageEnabled = false;
-    env.cloudflareAccountId = '';
-    env.cloudflareApiToken = '';
-    env.hfApiToken = 'hf_test_token';
-    env.hfImageModel = 'black-forest-labs/FLUX.1-schnell';
-
-    const fakeJpeg = Buffer.alloc(4096, 0xff);
-    let calledGemini = false;
-    let calledPollinations = false;
-    const hfModelsCalled: string[] = [];
-
-    globalThis.fetch = (async (input: RequestInfo | URL) => {
-      const url = String(input);
-      if (url.includes('generativelanguage.googleapis.com')) calledGemini = true;
-      if (url.includes('pollinations.ai')) calledPollinations = true;
-      if (url.includes('router.huggingface.co')) {
-        hfModelsCalled.push(url);
-        if (url.includes('FLUX.1-schnell')) {
-          return new Response(null, { status: 503 });
-        }
-        return new Response(fakeJpeg, {
-          status: 200,
-          headers: { 'Content-Type': 'image/jpeg' },
-        });
-      }
-      return new Response(null, { status: 404 });
-    }) as typeof fetch;
-
-    const stored = await imageSvc.generateAndStoreRecipeImage({
-      userId: 7,
-      recipeId: 'rec_fish_1',
-      dishName: 'Fish Curry (Meen Kuzhambu)',
-      ingredients: ['Fish', 'Tamarind', 'Shallots'],
-    });
-
-    assert.equal(calledGemini, false);
-    assert.equal(calledPollinations, false);
-    assert.equal(hfModelsCalled.length, 2);
-    assert.ok(stored);
-    assert.equal(stored.imageS3Key, 'recipe-images/user-7/rec_fish_1.jpg');
-    assert.match(stored.providerLabel, /Hugging Face/i);
-    const check = await storage.verifyObjectExists(stored.imageS3Key);
-    assert.equal(check.exists, true);
-    assert.equal(check.sizeBytes, 4096);
-  } finally {
-    env.geminiApiKey = prev.geminiKey;
-    env.geminiImageEnabled = prev.geminiImgEnabled;
-    env.cloudflareAccountId = prev.cfAccount;
-    env.cloudflareApiToken = prev.cfToken;
-    env.hfApiToken = prev.hfToken;
-    env.hfImageModel = prev.hfModel;
-    globalThis.fetch = prev.fetch;
-    fs.rmSync(tempDir, { recursive: true, force: true });
-  }
 });
 
 test('resolveAiMode supports hybrid-fast when Gemini and Groq keys are configured', () => {
@@ -824,7 +749,7 @@ test('fastSinglePass runs single LLM call + deterministic audit for Gemini and G
   }
 });
 
-test('SimulatedProcessingPipeline attaches fast dish images atomically and respects image wait cap', async () => {
+test('SimulatedProcessingPipeline completes text-first READY state cleanly without image generation', async () => {
   const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'andaaz-se-fastpipe-'));
   const dbPath = path.join(tempDir, 'fastpipe.db');
   const repo = new SqliteRecipeRepository(dbPath);
@@ -860,13 +785,6 @@ test('SimulatedProcessingPipeline attaches fast dish images atomically and respe
       updatedAt: now,
     });
 
-    const slowImageService = {
-      generateAndStoreRecipeImage: () =>
-        new Promise<{ imageS3Key: string; providerLabel: string }>(() => {
-          // Simulates stalled external image API exceeding cap
-        }),
-    };
-
     const liveTranscription = {
       transcribe: async () => ({
         transcript: 'Boil noodles with carrot and spices for 3 minutes.',
@@ -896,149 +814,18 @@ test('SimulatedProcessingPipeline attaches fast dish images atomically and respe
       }),
     };
 
-    // Stalled image exceeds 25ms cap -> READY completes cleanly with null (no post-READY flicker)
-    const boundedPipeline = new SimulatedProcessingPipeline(
+    const pipeline = new SimulatedProcessingPipeline(
       repo,
       liveTranscription,
       liveExtraction,
-      new EventBridgeService(),
-      slowImageService as unknown as RecipeImageService,
-      25
+      new EventBridgeService()
     );
-    const readyTimedOut = await boundedPipeline.run(9, 'rec_fast_1', 0);
-    assert.ok(readyTimedOut);
-    assert.equal(readyTimedOut.status, 'READY');
-    assert.equal(readyTimedOut.imageS3Key ?? null, null);
-
-    // Fast image attaches atomically inside the READY write
-    const fastImageService = {
-      generateAndStoreRecipeImage: async () => ({
-        imageS3Key: 'recipe-images/user-9/rec_fast_1.jpg',
-        providerLabel: 'Test Fast Image',
-      }),
-    };
-    const atomicPipeline = new SimulatedProcessingPipeline(
-      repo,
-      liveTranscription,
-      liveExtraction,
-      new EventBridgeService(),
-      fastImageService as unknown as RecipeImageService,
-      500
-    );
-    const readyAtomic = await atomicPipeline.run(9, 'rec_fast_1', 0);
-    assert.equal(readyAtomic?.status, 'READY');
-    assert.equal(readyAtomic?.imageS3Key, 'recipe-images/user-9/rec_fast_1.jpg');
+    const readyRecord = await pipeline.run(9, 'rec_fast_1', 0);
+    assert.ok(readyRecord);
+    assert.equal(readyRecord.status, 'READY');
+    assert.equal(readyRecord.imageS3Key ?? null, null);
   } finally {
     env.simulateAiPipeline = prevSimulate;
-    fs.rmSync(tempDir, { recursive: true, force: true });
-  }
-});
-
-test('RecipeImageService returns null cleanly with zero external calls when no image provider is enabled', async () => {
-  const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'andaaz-se-noimg-'));
-  const storage = new LocalAudioStorageService(tempDir);
-  const imageSvc = new RecipeImageService(storage);
-  const prev = {
-    geminiImgEnabled: env.geminiImageEnabled,
-    cfAccount: env.cloudflareAccountId,
-    cfToken: env.cloudflareApiToken,
-    hfToken: env.hfApiToken,
-    fetch: globalThis.fetch,
-  };
-
-  try {
-    env.geminiImageEnabled = false;
-    env.cloudflareAccountId = '';
-    env.cloudflareApiToken = '';
-    env.hfApiToken = '';
-    let fetchCalled = false;
-    globalThis.fetch = (async () => {
-      fetchCalled = true;
-      return new Response(null, { status: 500 });
-    }) as typeof fetch;
-
-    const res = await imageSvc.generateAndStoreRecipeImage({
-      userId: 5,
-      recipeId: 'rec_sambar_1',
-      dishName: 'Sambhar',
-      ingredients: ['Toor dal'],
-    });
-
-    assert.equal(fetchCalled, false);
-    assert.equal(res, null);
-  } finally {
-    env.geminiImageEnabled = prev.geminiImgEnabled;
-    env.cloudflareAccountId = prev.cfAccount;
-    env.cloudflareApiToken = prev.cfToken;
-    env.hfApiToken = prev.hfToken;
-    globalThis.fetch = prev.fetch;
-    fs.rmSync(tempDir, { recursive: true, force: true });
-  }
-});
-
-test('RecipeImageService generates real-time JPEG via Cloudflare Workers AI FLUX.1-schnell', async () => {
-  const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'andaaz-se-cf-'));
-  const storage = new LocalAudioStorageService(tempDir);
-  const imageSvc = new RecipeImageService(storage);
-  const prev = {
-    geminiImgEnabled: env.geminiImageEnabled,
-    cfAccount: env.cloudflareAccountId,
-    cfToken: env.cloudflareApiToken,
-    cfModel: env.cloudflareImageModel,
-    hfToken: env.hfApiToken,
-    fetch: globalThis.fetch,
-  };
-
-  try {
-    env.geminiImageEnabled = false;
-    env.cloudflareAccountId = 'cf_acct_123';
-    env.cloudflareApiToken = 'cf_tok_secret';
-    env.cloudflareImageModel = '@cf/black-forest-labs/flux-1-schnell';
-    env.hfApiToken = '';
-
-    const fakeJpeg = Buffer.alloc(3072, 0xaa);
-    let cfCalledUrl = '';
-    let cfAuthHeader = '';
-
-    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
-      cfCalledUrl = String(input);
-      const hdrs = (init?.headers || {}) as Record<string, string>;
-      cfAuthHeader = hdrs.Authorization || '';
-      return new Response(
-        JSON.stringify({
-          success: true,
-          result: { image: fakeJpeg.toString('base64') },
-        }),
-        { status: 200, headers: { 'Content-Type': 'application/json' } }
-      );
-    }) as typeof fetch;
-
-    const stored = await imageSvc.generateAndStoreRecipeImage({
-      userId: 3,
-      recipeId: 'rec_cf_sambar',
-      dishName: 'South Indian Sambar',
-      ingredients: ['Toor dal', 'Drumstick', 'Tamarind'],
-    });
-
-    assert.match(
-      cfCalledUrl,
-      /api\.cloudflare\.com\/client\/v4\/accounts\/cf_acct_123\/ai\/run\/@cf\/black-forest-labs\/flux-1-schnell/
-    );
-    assert.equal(cfAuthHeader, 'Bearer cf_tok_secret');
-    assert.ok(stored);
-    assert.equal(stored.imageS3Key, 'recipe-images/user-3/rec_cf_sambar.jpg');
-    assert.match(stored.providerLabel, /Cloudflare Workers AI/i);
-
-    const check = await storage.verifyObjectExists(stored.imageS3Key);
-    assert.equal(check.exists, true);
-    assert.equal(check.sizeBytes, 3072);
-  } finally {
-    env.geminiImageEnabled = prev.geminiImgEnabled;
-    env.cloudflareAccountId = prev.cfAccount;
-    env.cloudflareApiToken = prev.cfToken;
-    env.cloudflareImageModel = prev.cfModel;
-    env.hfApiToken = prev.hfToken;
-    globalThis.fetch = prev.fetch;
     fs.rmSync(tempDir, { recursive: true, force: true });
   }
 });
