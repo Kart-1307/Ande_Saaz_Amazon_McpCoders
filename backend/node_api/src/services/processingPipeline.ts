@@ -8,6 +8,7 @@ import type { IRecipeExtractionService } from './ai/recipeExtractionInterface.js
 import type { ITranscriptionService } from './ai/transcriptionInterface.js';
 import type { RecipeRepository } from './db/recipeRepoInterface.js';
 import type { EventBridgeService } from './events/eventBridgeService.js';
+import type { IRecipeImageService } from './images/recipeImageService.js';
 import { logStructured } from './logger.js';
 
 export function buildInitialStages(
@@ -130,7 +131,8 @@ export class SimulatedProcessingPipeline {
     private readonly repo: RecipeRepository,
     private readonly transcription: ITranscriptionService,
     private readonly extraction: IRecipeExtractionService,
-    private readonly eventBridge: EventBridgeService
+    private readonly eventBridge: EventBridgeService,
+    private readonly imageService?: IRecipeImageService
   ) { }
 
   async run(
@@ -225,9 +227,34 @@ export class SimulatedProcessingPipeline {
         extracted.structuredRecipe.suggestedCategory
           ? extracted.structuredRecipe.suggestedCategory
           : initial.category;
+
+      let imageS3Key: string | null = initial.imageS3Key ?? null;
+      if (!imageS3Key && !transcriptRes.isDemo && !extracted.isDemo && this.imageService) {
+        try {
+          const generatedImage = await this.imageService.generateAndStoreRecipeImage({
+            userId,
+            recipeId,
+            dishName: finalTitle,
+            category: refinedCategory,
+            ingredients: extracted.structuredRecipe.ingredients.map((i) => i.name),
+            imagePrompt: extracted.structuredRecipe.imagePrompt,
+          });
+          if (generatedImage) {
+            imageS3Key = generatedImage.imageS3Key;
+          }
+        } catch (imgErr) {
+          logStructured('WARN', 'Recipe image generation skipped cleanly', {
+            recipeId,
+            userId,
+            error: imgErr instanceof Error ? imgErr.message : 'Image generation failed',
+          });
+        }
+      }
+
       const readyRecord = await advance('READY', 'READY', {
         title: finalTitle,
         category: refinedCategory,
+        imageS3Key,
         rawTranscript: transcriptRes.transcript,
         transcriptS3Key: transcriptRes.transcriptS3Key ?? null,
         transcribeJobName: transcriptRes.transcribeJobName,

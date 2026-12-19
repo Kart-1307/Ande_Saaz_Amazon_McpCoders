@@ -6,8 +6,8 @@ import {
   CLARIFICATION_SYSTEM_PROMPT,
   EXTRACTION_SYSTEM_PROMPT,
   auditStructuredRecipeDeterministically,
+  parseStructuredRecipeCandidate,
   stripJsonFences,
-  structuredRecipeSchema,
 } from './bedrockExtractionService.js';
 import {
   generateAudioPromptWithGemini,
@@ -92,7 +92,7 @@ export class GeminiExtractionService implements IRecipeExtractionService {
       temperature: 0.1,
     });
     const parsed = JSON.parse(stripJsonFences(raw));
-    return structuredRecipeSchema.parse(parsed);
+    return parseStructuredRecipeCandidate(parsed);
   }
 
   async extract(request: ExtractionRequest): Promise<ExtractionResult> {

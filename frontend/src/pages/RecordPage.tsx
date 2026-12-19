@@ -125,7 +125,7 @@ export function RecordPage() {
       <div className="mb-6 flex items-start gap-3 rounded-2xl border border-turmeric/40 bg-turmeric-soft/70 p-4 text-xs leading-relaxed text-tamarind">
         <Info className="mt-0.5 h-4 w-4 shrink-0 text-terracotta" />
         <div>
-          <strong>Private Audio Storage + Groq Whisper AI:</strong> Your voice recording is saved privately, transcribed verbatim via Groq Whisper (<code>whisper-large-v3</code>), and structured with Groq AI&apos;s anti-hallucination audit.
+          <strong>Live AWS Audio Storage + Multilingual AI:</strong> Your voice recording is saved privately in Amazon S3, persisted in DynamoDB, and transcribed verbatim + structured with our 2-pass anti-hallucination audit.
         </div>
       </div>
 

@@ -92,6 +92,21 @@ export class S3AudioStorageService implements AudioStorageService {
     return Buffer.from(bytes);
   }
 
+  async writeObject(
+    key: string,
+    data: Buffer,
+    contentType = 'application/octet-stream'
+  ): Promise<void> {
+    await this.client.send(
+      new PutObjectCommand({
+        Bucket: this.bucket,
+        Key: key,
+        Body: data,
+        ContentType: contentType,
+      })
+    );
+  }
+
   async deleteObject(key: string): Promise<void> {
     try {
       await this.client.send(

@@ -25,6 +25,7 @@ export type ProvenanceType = 'explicit' | 'ai_organized';
 
 export interface Ingredient {
   name: string;
+  group?: string | null;
   spokenQuantity: string;
   beginnerEstimate?: string | null;
   isVague: boolean;
@@ -55,6 +56,7 @@ export interface StructuredRecipe {
   dishName: string;
   summary: string;
   suggestedCategory?: RecipeCategory | null;
+  imagePrompt?: string | null;
   ingredients: Ingredient[];
   steps: RecipeStep[];
   cookingTips: string[];
@@ -100,6 +102,8 @@ export interface RecipeRecord {
   audioFileName?: string | null;
   audioSizeBytes?: number | null;
   audioPlaybackUrl?: string | null;
+  imageS3Key?: string | null;
+  imageUrl?: string | null;
   storageBackend: 'aws-s3' | 'local-vault';
   transcribeJobName?: string;
   transcriptS3Key?: string | null;
@@ -126,6 +130,8 @@ export interface RecipeSummary {
   languageMode: LanguageMode;
   dishName?: string | null;
   summary?: string | null;
+  imageS3Key?: string | null;
+  imageUrl?: string | null;
   ingredientCount: number;
   vagueIngredientCount: number;
   stepCount: number;

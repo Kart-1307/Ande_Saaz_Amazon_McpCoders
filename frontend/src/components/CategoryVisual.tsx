@@ -55,6 +55,10 @@ export const CATEGORY_META: Record<RecipeCategory, RecipeVisualMeta> = {
 
 const DISH_IMAGE_RULES: Array<{ pattern: RegExp; image: string }> = [
   {
+    pattern: /\b(congee|kanji|porridge|gruel|kool|koozh)\b/i,
+    image: '/dishes/tomato-rasam.jpg',
+  },
+  {
     pattern:
       /\b(meen|vanjaram|fish|seer|pomfret|prawn|shrimp|crab|nandu|nethili|seafood|karuvadu|salmon)\b/i,
     image: '/dishes/meen-fry.jpg',
@@ -69,7 +73,7 @@ const DISH_IMAGE_RULES: Array<{ pattern: RegExp; image: string }> = [
     image: '/dishes/masala-noodles.jpg',
   },
   {
-    pattern: /\b(rasam|sambar|kuzhambu|kulambu|thakkali|tomato soup|tamarind|puli|kurma|gravy)\b/i,
+    pattern: /\b(rasam|sambar|kuzhambu|kulambu|thakkali|tomato soup|tamarind|puli|kurma|gravy|mutton|curry)\b/i,
     image: '/dishes/tomato-rasam.jpg',
   },
   {
@@ -118,9 +122,13 @@ export function getCategoryMeta(category?: RecipeCategory | string): RecipeVisua
 export function getRecipeVisual(
   category?: RecipeCategory | string,
   title?: string | null,
-  ingredients?: Array<Pick<Ingredient, 'name'>>
+  ingredients?: Array<Pick<Ingredient, 'name'>>,
+  preferredImageUrl?: string | null
 ): RecipeVisualMeta {
   const base = getCategoryMeta(category);
+  if (preferredImageUrl && preferredImageUrl.trim()) {
+    return { ...base, image: preferredImageUrl };
+  }
   const searchCorpus = [
     title || '',
     ...(ingredients || []).slice(0, 6).map((i) => i.name),

@@ -121,7 +121,7 @@ export function UploadPage() {
       <div className="mb-6 flex items-start gap-3 rounded-2xl border border-turmeric/40 bg-turmeric-soft/70 p-4 text-xs leading-relaxed text-tamarind">
         <Info className="mt-0.5 h-4 w-4 shrink-0 text-terracotta" />
         <div>
-          <strong>Private Audio Archival + Groq Whisper AI:</strong> Your uploaded audio is stored privately, streamed via expiring URLs, and transcribed verbatim + structured directly from your audio file with Groq Whisper &amp; Groq AI.
+          <strong>Private AWS S3 Archival + Multilingual AI:</strong> Your uploaded audio is stored privately in Amazon S3, streamed via expiring signed URLs, and transcribed verbatim + structured directly from your audio file.
         </div>
       </div>
 

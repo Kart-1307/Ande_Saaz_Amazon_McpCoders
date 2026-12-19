@@ -176,6 +176,17 @@ export async function deleteRecipe(recipeId: string): Promise<void> {
   );
 }
 
+export async function regenerateRecipeImage(recipeId: string): Promise<{
+  recipeId: string;
+  imageS3Key: string;
+  imageUrl: string | null;
+  providerLabel: string;
+}> {
+  return apiFetch(`/recipes/${encodeURIComponent(recipeId)}/regenerate-image`, {
+    method: 'POST',
+  });
+}
+
 export async function createClarifyUploadUrl(
   recipeId: string,
   fileName: string,

@@ -45,6 +45,8 @@ export const env = {
   bedrockModelId: (process.env.BEDROCK_MODEL_ID || 'amazon.nova-lite-v1:0').trim(),
   geminiApiKey: (process.env.GEMINI_API_KEY || '').trim(),
   geminiModel: (process.env.GEMINI_MODEL || 'gemini-3.5-flash').trim(),
+  geminiImageModel: (process.env.GEMINI_IMAGE_MODEL || 'gemini-2.5-flash-image').trim(),
+  hfApiToken: (process.env.HF_API_TOKEN || '').trim(),
   groqApiKey: (
     process.env.GROQ_API_KEY ||
     ((process.env.GEMINI_API_KEY || '').trim().startsWith('gsk_')

@@ -37,18 +37,27 @@ export class EventBridgeService {
       return { dispatched: false, bus: null };
     }
 
-    await this.client.send(
-      new PutEventsCommand({
-        Entries: [
-          {
-            EventBusName: this.busName,
-            Source: 'andaazse.recipes',
-            DetailType: detailType,
-            Detail: JSON.stringify(detail),
-          },
-        ],
-      })
-    );
-    return { dispatched: true, bus: this.busName };
+    try {
+      await this.client.send(
+        new PutEventsCommand({
+          Entries: [
+            {
+              EventBusName: this.busName,
+              Source: 'andaazse.recipes',
+              DetailType: detailType,
+              Detail: JSON.stringify(detail),
+            },
+          ],
+        })
+      );
+      return { dispatched: true, bus: this.busName };
+    } catch (err) {
+      logStructured('WARN', `EventBridge publish skipped (${detailType})`, {
+        recipeId: typeof detail.recipeId === 'string' ? detail.recipeId : null,
+        detailType,
+        error: err instanceof Error ? err.message : 'Unknown EventBridge error',
+      });
+      return { dispatched: false, bus: this.busName };
+    }
   }
 }

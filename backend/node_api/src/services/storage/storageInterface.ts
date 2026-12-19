@@ -14,6 +14,7 @@ export interface AudioStorageService {
   ): Promise<PresignedUploadResult>;
   verifyObjectExists(key: string): Promise<{ exists: boolean; sizeBytes: number }>;
   readObjectBuffer?(key: string): Promise<Buffer>;
+  writeObject?(key: string, data: Buffer, contentType?: string): Promise<void>;
   createPresignedPlaybackUrl(key: string, expiresInSeconds?: number): Promise<string | null>;
   deleteObject(key: string): Promise<void>;
   deleteByPrefix(prefix: string): Promise<void>;

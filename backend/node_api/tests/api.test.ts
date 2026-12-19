@@ -8,7 +8,10 @@ import { DatabaseSync } from 'node:sqlite';
 import test from 'node:test';
 import { env } from '../src/config/env.js';
 import { createApp } from '../src/app.js';
-import { auditStructuredRecipeDeterministically } from '../src/services/ai/bedrockExtractionService.js';
+import {
+  auditStructuredRecipeDeterministically,
+  parseStructuredRecipeCandidate,
+} from '../src/services/ai/bedrockExtractionService.js';
 import { SimulatedStrandsExtractionService } from '../src/services/ai/recipeExtractionInterface.js';
 import { SimulatedTranscriptionService } from '../src/services/ai/transcriptionInterface.js';
 import { DynamoRecipeRepository } from '../src/services/db/dynamoRecipeRepo.js';
@@ -18,6 +21,7 @@ import {
 } from '../src/services/ai/geminiAiServices.js';
 import { SqliteRecipeRepository } from '../src/services/db/sqliteRecipeRepo.js';
 import { EventBridgeService } from '../src/services/events/eventBridgeService.js';
+import { RecipeImageService } from '../src/services/images/recipeImageService.js';
 import { LocalAudioStorageService } from '../src/services/storage/localStorage.js';
 
 function signTestJwt(userId: number, secret: string): string {
@@ -596,4 +600,91 @@ test('Audit preserves beginnerEstimate, beginnerTimingHint, and Tamil spoken phr
   assert.equal(audited.ingredients[1].beginnerEstimate, '~1.5 tsp');
   assert.equal(audited.steps[0].explicitTiming, null);
   assert.equal(audited.steps[0].beginnerTimingHint, '~4 mins per side on medium flame');
+});
+
+test('parseStructuredRecipeCandidate tolerates incomplete or alias bilingualGlosses without failing extraction', () => {
+  const normalized = parseStructuredRecipeCandidate({
+    dishName: 'Amma Sunday Biryani',
+    summary: 'Traditional dum biryani.',
+    suggestedCategory: 'rice & biryani',
+    ingredients: [
+      { name: 'Basmati rice', spokenQuantity: '2 cups', isVague: false, provenance: 'explicit' },
+    ],
+    steps: [
+      { stepNumber: 1, instruction: 'Soak rice for 20 minutes.', explicitTiming: '20 minutes' },
+    ],
+    bilingualGlosses: [
+      { originalPhrase: 'konjam', meaning: 'a little / some', language: 'ta-IN' },
+      { originalPhrase: 'dum' },
+    ],
+  });
+
+  assert.equal(normalized.suggestedCategory, 'Rice & Biryani');
+  assert.equal(normalized.bilingualGlosses?.length, 1);
+  assert.equal(normalized.bilingualGlosses?.[0].englishMeaning, 'a little / some');
+});
+
+test('parseStructuredRecipeCandidate preserves ingredient group and imagePrompt', () => {
+  const parsed = parseStructuredRecipeCandidate({
+    dishName: 'South Indian Rice Congee',
+    summary: 'Warm comforting rice porridge.',
+    imagePrompt: 'Overhead photo of steaming rice congee kanji in a clay bowl with pickled mango.',
+    ingredients: [
+      {
+        name: 'Raw rice',
+        group: 'Base Porridge',
+        spokenQuantity: '1 cup',
+        beginnerEstimate: '1 cup',
+        isVague: false,
+      },
+    ],
+    steps: [{ stepNumber: 1, instruction: 'Simmer rice until soft.' }],
+  });
+
+  assert.equal(parsed.ingredients[0].group, 'Base Porridge');
+  assert.match(parsed.imagePrompt || '', /congee/i);
+});
+
+test('RecipeImageService cascades from Gemini 429 to Pollinations and stores dish image', async () => {
+  const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'andaaz-se-img-'));
+  const storage = new LocalAudioStorageService(tempDir);
+  const imageSvc = new RecipeImageService(storage);
+  const prevKey = env.geminiApiKey;
+  const prevFetch = globalThis.fetch;
+
+  try {
+    env.geminiApiKey = 'test-key';
+    const fakeJpeg = Buffer.alloc(4096, 0xff);
+    globalThis.fetch = (async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes('generativelanguage.googleapis.com')) {
+        return new Response(JSON.stringify({ error: { code: 429 } }), { status: 429 });
+      }
+      if (url.includes('image.pollinations.ai')) {
+        return new Response(fakeJpeg, {
+          status: 200,
+          headers: { 'Content-Type': 'image/jpeg' },
+        });
+      }
+      return new Response(null, { status: 404 });
+    }) as typeof fetch;
+
+    const stored = await imageSvc.generateAndStoreRecipeImage({
+      userId: 7,
+      recipeId: 'rec_congee_1',
+      dishName: 'Rice Congee',
+      ingredients: ['Rice', 'Water', 'Salt'],
+    });
+
+    assert.ok(stored);
+    assert.equal(stored.imageS3Key, 'recipe-images/user-7/rec_congee_1.jpg');
+    assert.equal(stored.providerLabel, 'Pollinations FLUX');
+    const check = await storage.verifyObjectExists(stored.imageS3Key);
+    assert.equal(check.exists, true);
+    assert.equal(check.sizeBytes, 4096);
+  } finally {
+    env.geminiApiKey = prevKey;
+    globalThis.fetch = prevFetch;
+    fs.rmSync(tempDir, { recursive: true, force: true });
+  }
 });

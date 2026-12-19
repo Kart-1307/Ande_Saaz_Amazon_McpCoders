@@ -35,7 +35,7 @@ export function Navbar() {
   }, []);
 
   return (
-    <header className={`fixed inset-x-0 top-0 z-50 transition-all duration-300 ${scrolled ? 'border-b border-clay/80 bg-parchment/90 py-2 shadow-[0_8px_30px_-20px_rgba(45,30,23,.35)] backdrop-blur-xl' : 'bg-transparent py-4'}`}>
+    <header className={`no-print fixed inset-x-0 top-0 z-50 transition-all duration-300 ${scrolled ? 'border-b border-clay/80 bg-parchment/90 py-2 shadow-[0_8px_30px_-20px_rgba(45,30,23,.35)] backdrop-blur-xl' : 'bg-transparent py-4'}`}>
       <div className="mx-auto flex max-w-[1200px] items-center justify-between px-5 lg:px-8">
         <Link to="/" aria-label="Andaaz Se home"><BrandMark /></Link>
         <nav className="hidden items-center gap-7 lg:flex" aria-label="Main navigation">

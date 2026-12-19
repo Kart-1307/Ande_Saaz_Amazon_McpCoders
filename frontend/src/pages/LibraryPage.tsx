@@ -323,7 +323,9 @@ export function LibraryPage() {
               {filtered.map((item, idx) => {
                 const meta = getRecipeVisual(
                   item.category,
-                  [item.title, item.dishName, item.summary].filter(Boolean).join(' ')
+                  [item.title, item.dishName, item.summary].filter(Boolean).join(' '),
+                  undefined,
+                  item.imageUrl
                 );
                 const isProcessing =
                   item.status !== 'READY' &&
@@ -353,15 +355,15 @@ export function LibraryPage() {
                       floatDelay={(idx % 4) * 0.35}
                       className="group flex h-full flex-col overflow-hidden rounded-[26px] border border-clay bg-[#FFFDF8] shadow-warm transition-shadow hover:border-terracotta/50 hover:shadow-xl"
                     >
-                      <Link to={targetRoute} className="relative h-36 overflow-hidden">
+                      <Link to={targetRoute} className="relative block h-44 overflow-hidden sm:h-48">
                         <img
                           src={meta.image}
-                          alt={item.category}
-                          className="h-full w-full object-cover transition-transform duration-500 group-hover:scale-110"
+                          alt={item.title || item.category}
+                          className="h-full w-full object-cover transition-transform duration-500 group-hover:scale-105"
                         />
-                        <div className="absolute inset-0 bg-gradient-to-t from-tamarind/75 via-tamarind/15 to-transparent" />
-                        <div className="absolute bottom-3 left-4 right-4 flex items-center justify-between gap-2">
-                          <span className="rounded-full bg-white/90 px-2.5 py-0.5 text-[10px] font-bold text-tamarind">
+                        <div className="pointer-events-none absolute inset-x-0 bottom-0 h-16 bg-gradient-to-t from-tamarind/65 to-transparent" />
+                        <div className="absolute bottom-2.5 left-3.5 right-3.5 flex items-center justify-between gap-2">
+                          <span className="rounded-full bg-white/95 px-2.5 py-0.5 text-[10px] font-bold text-tamarind shadow-sm">
                             {item.category}
                           </span>
                           <span className="rounded-full bg-tamarind/85 px-2.5 py-0.5 text-[10px] font-semibold text-white">

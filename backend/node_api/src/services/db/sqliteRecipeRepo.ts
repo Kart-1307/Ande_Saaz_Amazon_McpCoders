@@ -164,6 +164,7 @@ export class SqliteRecipeRepository implements RecipeRepository {
           languageMode: rec.languageMode || 'en-IN',
           dishName: structured?.dishName ?? null,
           summary: structured?.summary ?? null,
+          imageS3Key: rec.imageS3Key ?? null,
           ingredientCount: ingredients.length,
           vagueIngredientCount: ingredients.filter((i) => i.isVague).length,
           stepCount: structured?.steps?.length ?? 0,

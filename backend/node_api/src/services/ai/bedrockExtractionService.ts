@@ -141,10 +141,12 @@ export const structuredRecipeSchema = z.object({
     ])
     .nullable()
     .optional(),
+  imagePrompt: z.string().nullable().optional(),
   ingredients: z
     .array(
       z.object({
         name: z.string().min(1),
+        group: z.string().nullable().optional(),
         spokenQuantity: z.string().default('not specified'),
         beginnerEstimate: z.string().nullable().optional(),
         isVague: z.boolean().default(true),
@@ -186,6 +188,165 @@ export const structuredRecipeSchema = z.object({
   missingInformation: z.array(z.string()).default([]),
 });
 
+const VALID_CATEGORIES = [
+  'Curries & Gravies',
+  'Sweets & Halwa',
+  'Dal & Lentils',
+  'Breakfast & Snacks',
+  'Beverages & Filter Coffee',
+  'Pickles & Chutneys',
+  'Rice & Biryani',
+  'Other Family Classics',
+] as const;
+
+function asStringArray(value: unknown): string[] {
+  if (!Array.isArray(value)) return [];
+  return value.map((item) => (typeof item === 'string' ? item.trim() : '')).filter(Boolean);
+}
+
+/**
+ * Normalizes minor LLM JSON shape variations (e.g. missing optional gloss fields or
+ * alias keys) before strict schema validation so transient format quirks never discard valid extractions.
+ */
+export function parseStructuredRecipeCandidate(raw: unknown): StructuredRecipe {
+  const obj = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
+
+  const rawCat = typeof obj.suggestedCategory === 'string' ? obj.suggestedCategory.trim().toLowerCase() : '';
+  const suggestedCategory =
+    VALID_CATEGORIES.find((c) => c.toLowerCase() === rawCat) ?? null;
+
+  const ingredients = Array.isArray(obj.ingredients)
+    ? obj.ingredients
+        .map((item) => {
+          const rec = (item && typeof item === 'object' ? item : {}) as Record<string, unknown>;
+          const name = typeof rec.name === 'string' ? rec.name.trim() : '';
+          if (!name) return null;
+          return {
+            name,
+            group:
+              typeof rec.group === 'string' && rec.group.trim()
+                ? rec.group.trim()
+                : null,
+            spokenQuantity:
+              typeof rec.spokenQuantity === 'string' && rec.spokenQuantity.trim()
+                ? rec.spokenQuantity.trim()
+                : 'not specified',
+            beginnerEstimate:
+              typeof rec.beginnerEstimate === 'string' && rec.beginnerEstimate.trim()
+                ? rec.beginnerEstimate.trim()
+                : null,
+            isVague: typeof rec.isVague === 'boolean' ? rec.isVague : true,
+            provenance: rec.provenance === 'ai_organized' ? 'ai_organized' : 'explicit',
+          };
+        })
+        .filter((item): item is NonNullable<typeof item> => item !== null)
+    : [];
+
+  const steps = Array.isArray(obj.steps)
+    ? obj.steps
+        .map((item, idx) => {
+          const rec = (item && typeof item === 'object' ? item : {}) as Record<string, unknown>;
+          const instruction =
+            typeof rec.instruction === 'string' ? rec.instruction.trim() : '';
+          if (!instruction) return null;
+          const stepNumber =
+            typeof rec.stepNumber === 'number' && Number.isFinite(rec.stepNumber) && rec.stepNumber >= 1
+              ? Math.floor(rec.stepNumber)
+              : idx + 1;
+          return {
+            stepNumber,
+            instruction,
+            sensoryCues: asStringArray(rec.sensoryCues),
+            explicitTiming:
+              typeof rec.explicitTiming === 'string' && rec.explicitTiming.trim()
+                ? rec.explicitTiming.trim()
+                : null,
+            beginnerTimingHint:
+              typeof rec.beginnerTimingHint === 'string' && rec.beginnerTimingHint.trim()
+                ? rec.beginnerTimingHint.trim()
+                : null,
+            provenance: rec.provenance === 'ai_organized' ? 'ai_organized' : 'explicit',
+          };
+        })
+        .filter((item): item is NonNullable<typeof item> => item !== null)
+    : [];
+
+  const culturalExpressions = Array.isArray(obj.culturalExpressions)
+    ? obj.culturalExpressions
+        .map((item) => {
+          const rec = (item && typeof item === 'object' ? item : {}) as Record<string, unknown>;
+          const phrase =
+            typeof rec.phrase === 'string'
+              ? rec.phrase.trim()
+              : typeof rec.originalPhrase === 'string'
+              ? rec.originalPhrase.trim()
+              : '';
+          const meaning =
+            typeof rec.meaning === 'string'
+              ? rec.meaning.trim()
+              : typeof rec.englishMeaning === 'string'
+              ? rec.englishMeaning.trim()
+              : typeof rec.translation === 'string'
+              ? rec.translation.trim()
+              : '';
+          return phrase && meaning ? { phrase, meaning } : null;
+        })
+        .filter((item): item is NonNullable<typeof item> => item !== null)
+    : [];
+
+  const bilingualGlosses = Array.isArray(obj.bilingualGlosses)
+    ? obj.bilingualGlosses
+        .map((item) => {
+          const rec = (item && typeof item === 'object' ? item : {}) as Record<string, unknown>;
+          const originalPhrase =
+            typeof rec.originalPhrase === 'string'
+              ? rec.originalPhrase.trim()
+              : typeof rec.phrase === 'string'
+              ? rec.phrase.trim()
+              : typeof rec.term === 'string'
+              ? rec.term.trim()
+              : '';
+          const englishMeaning =
+            typeof rec.englishMeaning === 'string'
+              ? rec.englishMeaning.trim()
+              : typeof rec.meaning === 'string'
+              ? rec.meaning.trim()
+              : typeof rec.translation === 'string'
+              ? rec.translation.trim()
+              : '';
+          const language =
+            typeof rec.language === 'string' && rec.language.trim() ? rec.language.trim() : null;
+          return originalPhrase && englishMeaning
+            ? { originalPhrase, englishMeaning, language }
+            : null;
+        })
+        .filter((item): item is NonNullable<typeof item> => item !== null)
+    : undefined;
+
+  return structuredRecipeSchema.parse({
+    dishName:
+      typeof obj.dishName === 'string' && obj.dishName.trim()
+        ? obj.dishName.trim()
+        : 'Untitled Family Recipe',
+    summary:
+      typeof obj.summary === 'string' && obj.summary.trim()
+        ? obj.summary.trim()
+        : 'Traditional spoken family recipe preserved verbatim.',
+    suggestedCategory,
+    imagePrompt:
+      typeof obj.imagePrompt === 'string' && obj.imagePrompt.trim()
+        ? obj.imagePrompt.trim()
+        : null,
+    ingredients,
+    steps,
+    cookingTips: asStringArray(obj.cookingTips),
+    culturalExpressions,
+    bilingualGlosses,
+    aiOrganizedNotes: asStringArray(obj.aiOrganizedNotes),
+    missingInformation: asStringArray(obj.missingInformation),
+  });
+}
+
 export const EXTRACTION_SYSTEM_PROMPT = `You are Andaaz Se, a culinary heritage archivist preserving spoken family recipes with strict epistemic honesty PLUS a practical Beginner Cook Guide.
 
 Convert the oral recipe transcript into a single valid JSON object matching StructuredRecipe:
@@ -193,7 +354,8 @@ Convert the oral recipe transcript into a single valid JSON object matching Stru
   "dishName": string,
   "summary": string,
   "suggestedCategory": "Curries & Gravies" | "Sweets & Halwa" | "Dal & Lentils" | "Breakfast & Snacks" | "Beverages & Filter Coffee" | "Pickles & Chutneys" | "Rice & Biryani" | "Other Family Classics",
-  "ingredients": [{ "name": string, "spokenQuantity": string, "beginnerEstimate": string | null, "isVague": boolean, "provenance": "explicit" | "ai_organized" }],
+  "imagePrompt": string,
+  "ingredients": [{ "name": string, "group": string | null, "spokenQuantity": string, "beginnerEstimate": string | null, "isVague": boolean, "provenance": "explicit" | "ai_organized" }],
   "steps": [{ "stepNumber": number, "instruction": string, "sensoryCues": string[], "explicitTiming": string | null, "beginnerTimingHint": string | null, "provenance": "explicit" | "ai_organized" }],
   "cookingTips": string[],
   "culturalExpressions": [{ "phrase": string, "meaning": string }],
@@ -205,17 +367,19 @@ Convert the oral recipe transcript into a single valid JSON object matching Stru
 CRITICAL ANTI-HALLUCINATION + BEGINNER HELPER RULES:
 1. NEVER invent numeric measurements in spokenQuantity or explicitTiming unless those exact numbers/units were spoken verbatim.
 2. When the speaker uses qualitative/vague quantities ('some', 'a little', 'konjam', 'thoda sa', 'oru naalu slice', 'oru kai alavu', 'pinch', 'to taste') or omits a quantity, set isVague: true and put the exact spoken phrase or "not specified" in spokenQuantity.
-3. ALWAYS provide a practical calibrated estimate in "beginnerEstimate" for every ingredient (especially vague or unstated ones!), scaled sensibly to the dish batch size (for example if "oru naalu slice" of fish = ~4 slices, give calibrated starter amounts like "~1.5 tsp", "~1/4 tsp", "~3/4 tsp", "~2 tbsp for shallow fry", or "4 medium slices (~400g)"). Prefix estimates with "~" so beginners know they are starter guides.
-4. Set explicitTiming to null unless spoken; when null, provide a helpful cooking estimate in "beginnerTimingHint" (e.g. "~3-4 mins per side on medium heat").
-5. Capture sensory cues (Visual, Aroma, Sound, Texture) in sensoryCues and put unstated details in missingInformation.
-6. Return ONLY raw JSON with no markdown commentary.`;
+3. Group ingredients cleanly when the dish has stages (e.g. "Marinade", "Tempering & Whole Spices", "Gravy & Garnish") or leave group null for simple dishes.
+4. ALWAYS provide a practical calibrated estimate in "beginnerEstimate" for every ingredient (especially vague or unstated ones!), scaled sensibly to the dish batch size (prefix with "~").
+5. Format spoken durations in "explicitTiming" cleanly with readable numerals/units (e.g. "1 hour", "5–6 mins", "30–45 mins" instead of phonetic Tamil/Hindi transliterations like "5 டு 6 மினிட்ஸ்"). Set explicitTiming to null unless spoken; when null, provide a helpful estimate in "beginnerTimingHint".
+6. Provide a vivid, specific "imagePrompt" (1 sentence, editorial overhead food photography, authentic vessel, NO text/watermarks) tailored strictly to the dish (e.g. South Indian rice congee in an earthen bowl, not generic dosa/idli).
+7. Capture sensory cues in sensoryCues, avoid duplicate phrases across culturalExpressions and bilingualGlosses, and put unstated details in missingInformation.
+8. Return ONLY raw JSON with no markdown commentary.`;
 
 export const AUDIT_SYSTEM_PROMPT = `You are an anti-hallucination auditor verifying a StructuredRecipe JSON against the original spoken transcript.
 
 1. Check every spokenQuantity against the transcript. Replace any numeric measurement not spoken verbatim with "not specified" and set isVague: true.
 2. Ensure every vague spoken term (some, a little, konjam, thoda sa, handful, not specified, to taste) has isVague: true.
-3. Clear explicitTiming to null if not spoken in the transcript.
-4. Keep "beginnerEstimate", "beginnerTimingHint", and "suggestedCategory" populated and calibrated so beginner cooks still have practical "~" guidance separate from verbatim spoken truth.
+3. Clear explicitTiming to null if not spoken in the transcript; keep spoken timings clean ("5–6 mins", "1 hour").
+4. Keep "beginnerEstimate", "beginnerTimingHint", ingredient "group", "imagePrompt", and "suggestedCategory" populated and calibrated separate from verbatim spoken truth.
 5. Ensure unstated heat level, implied sweeteners, and omitted quantities appear in missingInformation.
 6. Return ONLY valid JSON matching StructuredRecipe.`;
 
@@ -283,6 +447,7 @@ export function auditStructuredRecipeDeterministically(
 
     return {
       name: ing.name.trim(),
+      group: ing.group?.trim() || null,
       spokenQuantity: qty,
       beginnerEstimate: ing.beginnerEstimate?.trim() || null,
       isVague,
@@ -329,6 +494,7 @@ export function auditStructuredRecipeDeterministically(
     dishName: recipe.dishName.trim(),
     summary: recipe.summary.trim(),
     suggestedCategory: recipe.suggestedCategory ?? null,
+    imagePrompt: recipe.imagePrompt?.trim() || null,
     ingredients: auditedIngredients,
     steps: auditedSteps,
     cookingTips: recipe.cookingTips,
@@ -380,7 +546,7 @@ export class BedrockExtractionService implements IRecipeExtractionService {
     }
 
     const parsed = JSON.parse(stripJsonFences(rawText));
-    return structuredRecipeSchema.parse(parsed);
+    return parseStructuredRecipeCandidate(parsed);
   }
 
   async extract(request: ExtractionRequest): Promise<ExtractionResult> {

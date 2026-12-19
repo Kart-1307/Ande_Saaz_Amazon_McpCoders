@@ -43,7 +43,13 @@
 }
 
 @media print {
-  header,
+  @page {
+    margin: 10mm 11mm;
+  }
+  * {
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+  }
   footer,
   .no-print {
     display: none !important;
@@ -51,8 +57,39 @@
   body {
     background: #ffffff !important;
     color: #111111 !important;
+    font-size: 9.8pt !important;
+    line-height: 1.38 !important;
   }
   .print-only {
     display: block !important;
+  }
+  .print-compact-card {
+    border: 1px solid #dfd3c3 !important;
+    box-shadow: none !important;
+    background: #ffffff !important;
+    border-radius: 10px !important;
+    padding: 11px 14px !important;
+  }
+  .print-masthead {
+    display: grid !important;
+    grid-template-columns: 1fr 185px !important;
+    gap: 14px !important;
+    align-items: center !important;
+  }
+  .print-masthead-photo {
+    width: 185px !important;
+    height: 122px !important;
+    min-height: 0 !important;
+    border-radius: 10px !important;
+  }
+  .print-ingredients-grid {
+    display: grid !important;
+    grid-template-columns: 1fr 1fr !important;
+    column-gap: 24px !important;
+    row-gap: 6px !important;
+  }
+  .print-avoid-break {
+    break-inside: avoid;
+    page-break-inside: avoid;
   }
 }
