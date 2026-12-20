@@ -16,12 +16,13 @@ function resolveFromRoot(rawPath: string | undefined, fallbackRelative: string):
   return path.isAbsolute(rawPath) ? rawPath : path.resolve(NODE_API_ROOT, rawPath);
 }
 
-export type AiPipelineMode = 'demo' | 'gemini' | 'aws' | 'groq';
+export type AiPipelineMode = 'demo' | 'gemini' | 'groq' | 'hybrid-fast' | 'aws';
 
 export function resolveAiMode(): AiPipelineMode {
   if (env.simulateAiPipeline) return 'demo';
-  const raw = (env.aiMode || process.env.AI_MODE || 'gemini').trim().toLowerCase();
+  const raw = (env.aiMode || process.env.AI_MODE || 'hybrid-fast').trim().toLowerCase();
   if (raw === 'aws') return 'aws';
+  if (raw === 'hybrid-fast' || raw === 'hybrid') return 'hybrid-fast';
   if (raw === 'groq') return 'groq';
   if (raw === 'demo') return 'demo';
   if (env.groqApiKey && !env.geminiApiKey) return 'groq';
@@ -44,9 +45,12 @@ export const env = {
   eventBridgeBusName: (process.env.EVENTBRIDGE_BUS_NAME || '').trim(),
   bedrockModelId: (process.env.BEDROCK_MODEL_ID || 'amazon.nova-lite-v1:0').trim(),
   geminiApiKey: (process.env.GEMINI_API_KEY || '').trim(),
-  geminiModel: (process.env.GEMINI_MODEL || 'gemini-3.5-flash').trim(),
-  geminiImageModel: (process.env.GEMINI_IMAGE_MODEL || 'gemini-2.5-flash-image').trim(),
-  hfApiToken: (process.env.HF_API_TOKEN || '').trim(),
+  geminiModel: (process.env.GEMINI_MODEL || 'gemini-3.5-flash-lite').trim(),
+  geminiAudioModel: (
+    process.env.GEMINI_AUDIO_MODEL ||
+    process.env.GEMINI_MODEL ||
+    'gemini-3.5-flash-lite'
+  ).trim(),
   groqApiKey: (
     process.env.GROQ_API_KEY ||
     ((process.env.GEMINI_API_KEY || '').trim().startsWith('gsk_')
@@ -55,7 +59,8 @@ export const env = {
   ).trim(),
   groqWhisperModel: (process.env.GROQ_WHISPER_MODEL || 'whisper-large-v3').trim(),
   groqModel: (process.env.GROQ_MODEL || 'openai/gpt-oss-120b').trim(),
-  aiMode: (process.env.AI_MODE || 'gemini').trim().toLowerCase(),
+  aiMode: (process.env.AI_MODE || 'hybrid-fast').trim().toLowerCase(),
+  fastSinglePass: process.env.FAST_SINGLE_PASS !== 'false',
   simulateAiPipeline: process.env.SIMULATE_AI_PIPELINE !== 'false',
   repoRoot: REPO_ROOT,
 };
@@ -81,9 +86,19 @@ export function isBedrockConfigured(): boolean {
 }
 
 export function isGeminiConfigured(): boolean {
-  return Boolean(!env.simulateAiPipeline && resolveAiMode() === 'gemini' && env.geminiApiKey);
+  const mode = resolveAiMode();
+  return Boolean(
+    !env.simulateAiPipeline &&
+      (mode === 'gemini' || mode === 'hybrid-fast') &&
+      env.geminiApiKey
+  );
 }
 
 export function isGroqConfigured(): boolean {
-  return Boolean(!env.simulateAiPipeline && resolveAiMode() === 'groq' && env.groqApiKey);
+  const mode = resolveAiMode();
+  return Boolean(
+    !env.simulateAiPipeline &&
+      (mode === 'groq' || mode === 'hybrid-fast') &&
+      env.groqApiKey
+  );
 }

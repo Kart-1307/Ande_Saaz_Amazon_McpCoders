@@ -51,18 +51,24 @@ export class GeminiTranscriptionService implements ITranscriptionService {
         : 'Indian English with native culinary phrases (en-IN)';
 
     const prompt = [
-      'Transcribe the spoken recipe recording accurately and verbatim.',
+      'Transcribe the ENTIRE spoken recipe recording from start to finish accurately and completely—never skip, summarize, or omit any ingredient, seasoning, tempering spice, garnish, step, timing, heat level, or cooking tip.',
       `Expected language mode: ${languageInstruction}.`,
       request.titleHint ? `Context dish name hint: ${request.titleHint}.` : null,
       `Speaker: ${request.speakerName}.`,
-      'Preserve qualitative culinary terms verbatim (such as "some", "a little", "konjam", "thoda sa", "oru kai alavu", "as needed", "to taste") and never convert vague quantities into numeric measurements.',
+      'SCRIPT & LOANWORD RULE: When the speaker says English words inside Tamil or Hindi sentences (for example "salt", "oil", "water", "onion", "tomato", "noodles", "spoon", "cup", "pan", "cooker", "minutes"), write those English words in standard English Latin spelling ("salt", "oil", "spoon"), NEVER phonetically transliterated into Tamil or Devanagari script (never write "சால்ட்", "ஆயில்", "ஸ்பூன்"). Write native Tamil/Hindi words cleanly in proper native script or colloquial form.',
+      'Preserve qualitative culinary terms verbatim (such as "some", "a little", "konjam", "thoda sa", "oru kai alavu", "கொஞ்சம்", "தேவையான அளவு", "as needed", "to taste") and never convert vague quantities into invented numbers.',
       'Return ONLY the spoken transcript plain text with no timestamps or markdown.',
     ]
       .filter(Boolean)
       .join(' ');
 
     const transcript = (
-      await generateAudioPromptWithGemini(audioBuffer, request.audioMimeType, prompt)
+      await generateAudioPromptWithGemini(
+        audioBuffer,
+        request.audioMimeType,
+        prompt,
+        env.geminiAudioModel
+      )
     ).trim();
 
     if (!transcript) {
@@ -72,8 +78,8 @@ export class GeminiTranscriptionService implements ITranscriptionService {
     return {
       transcript,
       isDemo: false,
-      notice: `Transcribed via Gemini Multimodal Audio (${env.geminiModel})`,
-      providerLabel: `Google Gemini (${env.geminiModel})`,
+      notice: `Transcribed via Gemini Multimodal Audio (${env.geminiAudioModel})`,
+      providerLabel: `Google Gemini (${env.geminiAudioModel})`,
       detectedLanguage: request.languageMode,
       sampleKey: 'gemini-audio',
     };
@@ -108,13 +114,18 @@ export class GeminiExtractionService implements IRecipeExtractionService {
     const pass1Prompt = `${context}\n\nRaw Spoken Transcript:\n"""\n${request.transcript.trim()}\n"""\n\nExtract the StructuredRecipe JSON strictly following all anti-hallucination rules.`;
     const draft = await this.invokeJson(EXTRACTION_SYSTEM_PROMPT, pass1Prompt);
 
-    const pass2Prompt = `Original Spoken Transcript:\n"""\n${request.transcript.trim()}\n"""\n\nDraft StructuredRecipe JSON:\n${JSON.stringify(draft, null, 2)}\n\nAudit and return corrected StructuredRecipe JSON.`;
-    const audited = await this.invokeJson(AUDIT_SYSTEM_PROMPT, pass2Prompt);
+    let audited = draft;
+    if (!env.fastSinglePass) {
+      const pass2Prompt = `Original Spoken Transcript:\n"""\n${request.transcript.trim()}\n"""\n\nDraft StructuredRecipe JSON:\n${JSON.stringify(draft, null, 2)}\n\nAudit and return corrected StructuredRecipe JSON.`;
+      audited = await this.invokeJson(AUDIT_SYSTEM_PROMPT, pass2Prompt);
+    }
 
     return {
       structuredRecipe: auditStructuredRecipeDeterministically(audited, request.transcript),
       isDemo: false,
-      notice: `Extracted & audited via Gemini (${env.geminiModel})`,
+      notice: `Extracted & audited via Gemini (${env.geminiModel}) (${
+        env.fastSinglePass ? 'single-pass + deterministic audit' : '2-pass audit'
+      })`,
     };
   }
 
@@ -128,8 +139,11 @@ export class GeminiExtractionService implements IRecipeExtractionService {
     const mergePrompt = `Language Mode: ${options?.languageMode || 'en-IN'}\n\nExisting StructuredRecipe JSON:\n${JSON.stringify(existing, null, 2)}\n\nFollow-Up Spoken Clarification:\n"""\n${clarificationTranscript.trim()}\n"""\n\nMerge into StructuredRecipe JSON.`;
     const mergedDraft = await this.invokeJson(CLARIFICATION_SYSTEM_PROMPT, mergePrompt);
 
-    const auditPrompt = `Combined Spoken Transcripts:\n"""\n${combinedTranscript}\n"""\n\nUpdated StructuredRecipe JSON:\n${JSON.stringify(mergedDraft, null, 2)}\n\nAudit and return corrected StructuredRecipe JSON.`;
-    const audited = await this.invokeJson(AUDIT_SYSTEM_PROMPT, auditPrompt);
+    let audited = mergedDraft;
+    if (!env.fastSinglePass) {
+      const auditPrompt = `Combined Spoken Transcripts:\n"""\n${combinedTranscript}\n"""\n\nUpdated StructuredRecipe JSON:\n${JSON.stringify(mergedDraft, null, 2)}\n\nAudit and return corrected StructuredRecipe JSON.`;
+      audited = await this.invokeJson(AUDIT_SYSTEM_PROMPT, auditPrompt);
+    }
 
     return {
       structuredRecipe: auditStructuredRecipeDeterministically(audited, combinedTranscript),

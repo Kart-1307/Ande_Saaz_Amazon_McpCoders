@@ -100,9 +100,10 @@ export class SqliteRecipeRepository implements RecipeRepository {
   async updateRecipe(
     userId: number,
     recipeId: string,
-    patch: Partial<RecipeRecord>
+    patch: Partial<RecipeRecord>,
+    existingRecord?: RecipeRecord
   ): Promise<RecipeRecord | null> {
-    const existing = await this.getRecipe(userId, recipeId);
+    const existing = existingRecord ?? (await this.getRecipe(userId, recipeId));
     if (!existing) return null;
     const updated: RecipeRecord = {
       ...existing,

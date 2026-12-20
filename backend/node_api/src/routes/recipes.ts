@@ -17,7 +17,6 @@ import type { IRecipeExtractionService } from '../services/ai/recipeExtractionIn
 import type { ITranscriptionService } from '../services/ai/transcriptionInterface.js';
 import type { RecipeRepository } from '../services/db/recipeRepoInterface.js';
 import type { EventBridgeService } from '../services/events/eventBridgeService.js';
-import type { IRecipeImageService } from '../services/images/recipeImageService.js';
 import { logStructured } from '../services/logger.js';
 import {
   SimulatedProcessingPipeline,
@@ -76,7 +75,9 @@ const updateRecipeSchema = z.object({
       dishName: z.string().trim().min(1).max(160),
       summary: z.string().trim().max(1000),
       suggestedCategory: z.enum(CATEGORIES).nullable().optional(),
-      imagePrompt: z.string().trim().max(600).nullable().optional(),
+      servings: z.string().trim().max(80).nullable().optional(),
+      prepTime: z.string().trim().max(80).nullable().optional(),
+      cookTime: z.string().trim().max(80).nullable().optional(),
       ingredients: z.array(
         z.object({
           name: z.string().trim().min(1).max(120),
@@ -163,40 +164,25 @@ export interface ApiDependencies {
   transcription: ITranscriptionService;
   extraction: IRecipeExtractionService;
   eventBridge: EventBridgeService;
-  imageService?: IRecipeImageService;
 }
 
 export function registerRoutes(app: Express, deps: ApiDependencies): void {
-  const { repo, storage, transcription, extraction, eventBridge, imageService } = deps;
+  const { repo, storage, transcription, extraction, eventBridge } = deps;
   const pipeline = new SimulatedProcessingPipeline(
     repo,
     transcription,
     extraction,
-    eventBridge,
-    imageService
+    eventBridge
   );
-
-  const hydrateSummaryImages = async (items: RecipeSummary[]): Promise<RecipeSummary[]> =>
-    Promise.all(
-      items.map(async (item) => {
-        if (!item.imageS3Key) return item;
-        const imageUrl = await storage.createPresignedPlaybackUrl(item.imageS3Key, 3600);
-        return { ...item, imageUrl };
-      })
-    );
 
   const hydrateRecordMedia = async (record: RecipeRecord): Promise<RecipeRecord> => {
     const audioPlaybackUrl =
       record.audioS3Key && record.status !== 'AWAITING_UPLOAD'
         ? await storage.createPresignedPlaybackUrl(record.audioS3Key, 3600)
         : null;
-    const imageUrl = record.imageS3Key
-      ? await storage.createPresignedPlaybackUrl(record.imageS3Key, 3600)
-      : null;
     return {
       ...record,
       audioPlaybackUrl,
-      imageUrl,
     };
   };
 
@@ -206,6 +192,7 @@ export function registerRoutes(app: Express, deps: ApiDependencies): void {
     const liveAi =
       aiMode === 'gemini' ||
       aiMode === 'groq' ||
+      aiMode === 'hybrid-fast' ||
       (aiMode === 'aws' && isS3Configured());
     res.json({
       ok: true,
@@ -312,8 +299,6 @@ export function registerRoutes(app: Express, deps: ApiDependencies): void {
       statusCode: 200,
     });
 
-    const hydratedRecent = await hydrateSummaryImages(recipes.slice(0, 6));
-
     res.json({
       user: {
         userId: user.userId,
@@ -329,7 +314,7 @@ export function registerRoutes(app: Express, deps: ApiDependencies): void {
       },
       categoryCounts,
       languageCounts,
-      recentRecipes: hydratedRecent,
+      recentRecipes: recipes.slice(0, 6),
       recentActivity: activity,
     });
   });
@@ -354,16 +339,14 @@ export function registerRoutes(app: Express, deps: ApiDependencies): void {
       rawSort === 'oldest' || rawSort === 'title' ? rawSort : 'newest';
     const limit = Math.min(100, Math.max(1, Number(req.query.limit || 50)));
 
-    const items = await hydrateSummaryImages(
-      await repo.listRecipes({
-        userId: user.userId,
-        limit,
-        search,
-        category,
-        language,
-        sort,
-      })
-    );
+    const items = await repo.listRecipes({
+      userId: user.userId,
+      limit,
+      search,
+      category,
+      language,
+      sort,
+    });
 
     logStructured('INFO', 'Listed user recipes', {
       route: 'GET /recipes',
@@ -416,6 +399,7 @@ export function registerRoutes(app: Express, deps: ApiDependencies): void {
     const liveMode =
       aiMode === 'gemini' ||
       aiMode === 'groq' ||
+      aiMode === 'hybrid-fast' ||
       (aiMode === 'aws' && isS3Configured());
     const record: RecipeRecord = {
       recipeId,
@@ -434,15 +418,25 @@ export function registerRoutes(app: Express, deps: ApiDependencies): void {
       storageBackend: storage.backendName,
       isDemoTranscription: !liveMode,
       transcriptionNotice:
-        liveMode && aiMode === 'gemini'
+        liveMode && aiMode === 'hybrid-fast'
+          ? `Pending Gemini Audio (${env.geminiAudioModel})`
+          : liveMode && aiMode === 'gemini'
           ? `Pending Gemini Audio (${env.geminiModel})`
+          : liveMode && aiMode === 'groq'
+          ? `Pending Groq Whisper (${env.groqWhisperModel})`
           : liveMode
           ? 'Pending Amazon Transcribe (Batch)'
           : 'Demo – Not Actually Transcribed',
       isDemoExtraction: !liveMode,
       extractionNotice:
-        liveMode && aiMode === 'gemini'
+        liveMode && aiMode === 'hybrid-fast'
+          ? env.groqApiKey
+            ? `Pending Groq Fast Extraction (${env.groqModel})`
+            : `Pending Gemini Fast Extraction (${env.geminiModel})`
+          : liveMode && aiMode === 'gemini'
           ? `Pending Gemini Extraction (${env.geminiModel})`
+          : liveMode && aiMode === 'groq'
+          ? `Pending Groq Extraction (${env.groqModel})`
           : liveMode
           ? `Pending Amazon Bedrock (${env.bedrockModelId})`
           : 'Demo – Simulated AI Extraction (Amazon Bedrock & Strands Agents Ready)',
@@ -514,15 +508,21 @@ export function registerRoutes(app: Express, deps: ApiDependencies): void {
     const liveMode =
       aiMode === 'gemini' ||
       aiMode === 'groq' ||
+      aiMode === 'hybrid-fast' ||
       (aiMode === 'aws' && isS3Configured());
-    await repo.updateRecipe(user.userId, recipeId, {
-      status: 'AUDIO_UPLOADED',
-      languageMode,
-      audioSizeBytes: objCheck.sizeBytes,
-      processingStages: buildInitialStages(now, liveMode),
-      errorMessage: null,
-      updatedAt: now,
-    });
+    await repo.updateRecipe(
+      user.userId,
+      recipeId,
+      {
+        status: 'AUDIO_UPLOADED',
+        languageMode,
+        audioSizeBytes: objCheck.sizeBytes,
+        processingStages: buildInitialStages(now, liveMode),
+        errorMessage: null,
+        updatedAt: now,
+      },
+      existing
+    );
 
     await repo.logActivity({
       activityId: generateId('act'),
@@ -531,7 +531,9 @@ export function registerRoutes(app: Express, deps: ApiDependencies): void {
       action: 'AUDIO_UPLOADED',
       title: existing.title || `${existing.speakerName}'s Recipe`,
       detail:
-        liveMode && aiMode === 'groq'
+        liveMode && aiMode === 'hybrid-fast'
+          ? `Audio uploaded to ${storage.backendName}. Starting Gemini Audio + ${env.groqApiKey ? 'Groq Fast' : 'Gemini Lite'} pipeline.`
+          : liveMode && aiMode === 'groq'
           ? `Audio uploaded to ${storage.backendName}. Starting Groq Whisper + LLM pipeline.`
           : liveMode && aiMode === 'gemini'
           ? `Audio uploaded to ${storage.backendName}. Starting Gemini multimodal pipeline.`
@@ -550,7 +552,9 @@ export function registerRoutes(app: Express, deps: ApiDependencies): void {
 
     logStructured(
       'INFO',
-      liveMode && aiMode === 'gemini'
+      liveMode && aiMode === 'hybrid-fast'
+        ? 'Started Hybrid Fast Gemini + Groq pipeline'
+        : liveMode && aiMode === 'gemini'
         ? 'Started Gemini + AWS recipe pipeline'
         : liveMode
         ? 'Started live AWS recipe pipeline'
@@ -693,51 +697,6 @@ export function registerRoutes(app: Express, deps: ApiDependencies): void {
     res.json({ deleted: true, recipeId });
   });
 
-  // Generate or regenerate a dish-specific cover image cached in S3 / storage
-  app.post('/recipes/:recipeId/regenerate-image', requireAuth, async (req: AuthenticatedRequest, res: Response) => {
-    const user = req.authUser!;
-    const recipeId = paramStr(req.params.recipeId);
-    const existing = await repo.getRecipe(user.userId, recipeId);
-    if (!existing) {
-      res.status(404).json({ error: `Recipe ${recipeId} not found.` });
-      return;
-    }
-    if (!imageService) {
-      res.status(501).json({ error: 'Recipe image service is not configured.' });
-      return;
-    }
-
-    const dishName = existing.title || existing.structuredRecipe?.dishName || 'Family Recipe';
-    const generated = await imageService.generateAndStoreRecipeImage({
-      userId: user.userId,
-      recipeId,
-      dishName,
-      category: existing.category,
-      ingredients: (existing.structuredRecipe?.ingredients || []).map((i) => i.name),
-      imagePrompt: existing.structuredRecipe?.imagePrompt,
-    });
-
-    if (!generated) {
-      res.status(502).json({
-        error: 'Unable to generate a dish photo right now. Keeping default dish visual.',
-      });
-      return;
-    }
-
-    await repo.updateRecipe(user.userId, recipeId, {
-      imageS3Key: generated.imageS3Key,
-      updatedAt: new Date().toISOString(),
-    });
-    const imageUrl = await storage.createPresignedPlaybackUrl(generated.imageS3Key, 3600);
-
-    res.json({
-      recipeId,
-      imageS3Key: generated.imageS3Key,
-      imageUrl,
-      providerLabel: generated.providerLabel,
-    });
-  });
-
   // Follow-up voice clarification presigned upload URL
   app.post('/recipes/:recipeId/clarify-url', requireAuth, async (req: AuthenticatedRequest, res: Response) => {
     const user = req.authUser!;
@@ -801,6 +760,7 @@ export function registerRoutes(app: Express, deps: ApiDependencies): void {
     const useLive =
       aiMode === 'gemini' ||
       aiMode === 'groq' ||
+      aiMode === 'hybrid-fast' ||
       (aiMode === 'aws' && isS3Configured());
     const clarifyTranscriptResult = useLive
       ? await transcription.transcribe({
@@ -854,8 +814,12 @@ export function registerRoutes(app: Express, deps: ApiDependencies): void {
       action: 'CLARIFICATION_ADDED',
       title: existing.title || 'Recipe Clarification',
       detail: clarifyTranscriptResult
-        ? aiMode === 'gemini'
+        ? aiMode === 'hybrid-fast'
+          ? `Transcribed & merged follow-up clarification via Gemini (${env.geminiAudioModel}) + ${env.groqApiKey ? `Groq (${env.groqModel})` : `Gemini (${env.geminiModel})`}.`
+          : aiMode === 'gemini'
           ? `Transcribed & merged follow-up clarification via Gemini (${env.geminiModel}).`
+          : aiMode === 'groq'
+          ? `Transcribed & merged follow-up clarification via Groq (${env.groqModel}).`
           : 'Transcribed & merged follow-up clarification via Amazon Transcribe + Bedrock.'
         : 'Recorded follow-up clarification note (Simulated Demo merge).',
       createdAt: now,

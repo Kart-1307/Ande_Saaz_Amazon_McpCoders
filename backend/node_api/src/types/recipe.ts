@@ -56,7 +56,9 @@ export interface StructuredRecipe {
   dishName: string;
   summary: string;
   suggestedCategory?: RecipeCategory | null;
-  imagePrompt?: string | null;
+  servings?: string | null;
+  prepTime?: string | null;
+  cookTime?: string | null;
   ingredients: Ingredient[];
   steps: RecipeStep[];
   cookingTips: string[];

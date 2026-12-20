@@ -41,6 +41,7 @@ export interface GeminiGenerateOptions {
   systemInstruction?: string;
   jsonMode?: boolean;
   temperature?: number;
+  modelOverride?: string;
 }
 
 /**
@@ -48,8 +49,8 @@ export interface GeminiGenerateOptions {
  */
 export async function generateWithGemini(options: GeminiGenerateOptions): Promise<string> {
   const key = requireGeminiKey();
-  const primaryModel = env.geminiModel.trim() || 'gemini-3.5-flash';
-  const candidateModels = [...new Set([primaryModel, 'gemini-3.5-flash', 'gemini-3.5-flash-lite'])];
+  const primaryModel = (options.modelOverride || env.geminiModel).trim() || 'gemini-3.5-flash-lite';
+  const candidateModels = [...new Set([primaryModel, 'gemini-3.5-flash-lite', 'gemini-3.5-flash'])];
 
   const payload: Record<string, unknown> = {
     contents: [{ role: 'user', parts: options.parts }],
@@ -153,7 +154,8 @@ async function deleteGeminiFile(fileName: string): Promise<void> {
 export async function generateAudioPromptWithGemini(
   audioBuffer: Buffer,
   mimeType: string,
-  promptText: string
+  promptText: string,
+  modelOverride?: string
 ): Promise<string> {
   const baseMime = mimeType.split(';')[0].trim() || 'audio/webm';
 
@@ -169,6 +171,7 @@ export async function generateAudioPromptWithGemini(
         { text: promptText },
       ],
       temperature: 0.05,
+      modelOverride,
     });
   }
 
@@ -185,6 +188,7 @@ export async function generateAudioPromptWithGemini(
         { text: promptText },
       ],
       temperature: 0.05,
+      modelOverride,
     });
   } finally {
     await deleteGeminiFile(uploaded.name);

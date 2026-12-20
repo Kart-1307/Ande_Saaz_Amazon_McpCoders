@@ -80,7 +80,7 @@ export function SettingsPage() {
           Profile &amp; Settings
         </h1>
         <p className="mt-1 text-sm text-tamarind-muted">
-          Manage your family archive profile and inspect connected AWS &amp; simulation services.
+          Manage your family archive profile and inspect connected AWS &amp; AI pipeline services.
         </p>
       </motion.div>
 
@@ -231,9 +231,27 @@ export function SettingsPage() {
               },
               {
                 label: 'Speech-to-Text & AI',
-                status: 'Simulated Demo Mode',
-                detail: 'Demo – Not Actually Transcribed (Transcribe & Bedrock/Strands ready)',
-                active: false,
+                status:
+                  health?.aiMode === 'hybrid-fast'
+                    ? 'Hybrid Fast AI Active'
+                    : health?.aiMode === 'gemini'
+                    ? 'Google Gemini AI Active'
+                    : health?.aiMode === 'groq'
+                    ? 'Groq AI Active'
+                    : health?.aiMode === 'aws'
+                    ? 'Amazon Transcribe & Bedrock'
+                    : 'Simulated Demo Mode',
+                detail:
+                  health?.aiMode === 'hybrid-fast'
+                    ? 'Gemini Audio transcription + Groq fast extraction'
+                    : health?.aiMode === 'gemini'
+                    ? 'Gemini audio transcription & structured extraction'
+                    : health?.aiMode === 'groq'
+                    ? 'Groq Whisper transcription + fast LLM extraction'
+                    : health?.aiMode === 'aws'
+                    ? 'Amazon Transcribe + Amazon Bedrock + Strands'
+                    : 'Demo – Not Actually Transcribed (Live AI pipelines ready)',
+                active: Boolean(health?.aiMode && health.aiMode !== 'demo'),
                 icon: Cloud,
               },
             ].map((row) => {

@@ -57,6 +57,7 @@ Resources:
               - HEAD
             AllowedOrigins:
               - !Ref AllowedOrigin
+              - "http://127.0.0.1:5173"
               - !Ref AmplifyOrigin
             ExposedHeaders:
               - ETag

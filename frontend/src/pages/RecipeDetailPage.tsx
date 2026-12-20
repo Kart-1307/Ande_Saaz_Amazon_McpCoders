@@ -1,4 +1,4 @@
-import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Fragment, useCallback, useEffect, useMemo, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { motion } from 'framer-motion';
 import {
@@ -7,6 +7,7 @@ import {
   BookOpen,
   Check,
   Clock,
+  Download,
   Edit3,
   Eye,
   FileText,
@@ -14,7 +15,6 @@ import {
   Info,
   Languages,
   Lightbulb,
-  Maximize2,
   Plus,
   Printer,
   Save,
@@ -28,15 +28,15 @@ import {
 import {
   deleteRecipe,
   getRecipe,
-  regenerateRecipeImage,
   updateRecipe,
 } from '../api/client';
-import { getRecipeVisual } from '../components/CategoryVisual';
+import { getCategoryMeta } from '../components/CategoryVisual';
 import { CookModeModal } from '../components/CookModeModal';
 import { AmbientKitchenBackdrop } from '../components/MotionPrimitives';
 import { ProvenancePanel } from '../components/ProvenancePanel';
 import { RecipeStatusBadge } from '../components/RecipeStatusBadge';
 import { VoicePreservationPlayer } from '../components/VoicePreservationPlayer';
+import { downloadRecipeCardPdf } from '../lib/recipeCardPdf';
 import {
   RECIPE_CATEGORIES,
   type Ingredient,
@@ -84,11 +84,11 @@ export function RecipeDetailPage() {
   const [archiveTab, setArchiveTab] = useState<'transcript' | 'audit' | 'glossary'>('transcript');
   const [activeHighlight, setActiveHighlight] = useState<string | null>(null);
   const [sharedCopied, setSharedCopied] = useState(false);
+  const [downloadingPdf, setDownloadingPdf] = useState(false);
+  const [downloadError, setDownloadError] = useState<string | null>(null);
   const [deleting, setDeleting] = useState(false);
-  const [photoModalOpen, setPhotoModalOpen] = useState(false);
   const [cookModeOpen, setCookModeOpen] = useState(false);
   const [showBeginnerGuide, setShowBeginnerGuide] = useState(true);
-  const autoBackfillAttemptedRef = useRef<Set<string>>(new Set());
 
   // Edit mode state
   const [editing, setEditing] = useState(false);
@@ -232,7 +232,9 @@ export function RecipeDetailPage() {
           aiOrganizedNotes: existingStructured?.aiOrganizedNotes || [],
           missingInformation: editMissing.map((m) => m.trim()).filter(Boolean),
           suggestedCategory: existingStructured?.suggestedCategory ?? null,
-          imagePrompt: existingStructured?.imagePrompt ?? null,
+          servings: existingStructured?.servings ?? null,
+          prepTime: existingStructured?.prepTime ?? null,
+          cookTime: existingStructured?.cookTime ?? null,
         },
       });
       setRecord(updated);
@@ -267,33 +269,6 @@ export function RecipeDetailPage() {
       setDeleting(false);
     }
   };
-
-  useEffect(() => {
-    if (
-      !record ||
-      isTourPreview ||
-      record.status !== 'READY' ||
-      record.isDemoTranscription ||
-      record.imageUrl ||
-      !record.structuredRecipe ||
-      autoBackfillAttemptedRef.current.has(record.recipeId)
-    ) {
-      return;
-    }
-
-    autoBackfillAttemptedRef.current.add(record.recipeId);
-    void regenerateRecipeImage(record.recipeId)
-      .then((res) => {
-        setRecord((prev) =>
-          prev && prev.recipeId === record.recipeId
-            ? { ...prev, imageS3Key: res.imageS3Key, imageUrl: res.imageUrl }
-            : prev
-        );
-      })
-      .catch(() => {
-        // Silently keep dish-aware fallback visual when offline
-      });
-  }, [record, isTourPreview]);
 
   const structured = record?.structuredRecipe ?? null;
 
@@ -371,12 +346,7 @@ export function RecipeDetailPage() {
   }
 
   const dishTitle = record.title || structured?.dishName || 'Untitled Family Recipe';
-  const catMeta = getRecipeVisual(
-    record.category,
-    dishTitle,
-    structured?.ingredients,
-    record.imageUrl
-  );
+  const catMeta = getCategoryMeta(record.category);
 
   return (
     <div className="relative mx-auto max-w-5xl space-y-5 px-4 py-6 pb-24 lg:px-8">
@@ -418,6 +388,34 @@ export function RecipeDetailPage() {
 
           <button
             type="button"
+            disabled={downloadingPdf || !record}
+            onClick={async () => {
+              if (!record) return;
+              try {
+                setDownloadingPdf(true);
+                setDownloadError(null);
+                await downloadRecipeCardPdf({
+                  record,
+                  dishTitle,
+                  showBeginnerGuide,
+                  groundingPct,
+                });
+              } catch (err) {
+                setDownloadError(
+                  err instanceof Error ? err.message : 'Unable to export PDF recipe card.'
+                );
+              } finally {
+                setDownloadingPdf(false);
+              }
+            }}
+            className="inline-flex items-center gap-1.5 rounded-full border border-terracotta/35 bg-white px-3.5 py-2 text-xs font-bold text-terracotta-dark transition hover:bg-terracotta/10 disabled:opacity-50"
+          >
+            <Download className="h-3.5 w-3.5" />
+            {downloadingPdf ? 'Preparing PDF...' : 'Download Card'}
+          </button>
+
+          <button
+            type="button"
             onClick={() => window.print()}
             className="inline-flex items-center gap-1.5 rounded-full border border-clay bg-white px-3.5 py-2 text-xs font-bold text-tamarind hover:bg-parchment-deep"
           >
@@ -454,6 +452,12 @@ export function RecipeDetailPage() {
           </button>
         </div>
       </div>
+
+      {downloadError && (
+        <div className="no-print rounded-2xl border border-terracotta/30 bg-terracotta/10 px-4 py-2.5 text-xs font-semibold text-terracotta-dark">
+          {downloadError}
+        </div>
+      )}
 
       {/* Provenance & Pipeline Notice */}
       {record.isDemoTranscription ? (
@@ -729,71 +733,77 @@ export function RecipeDetailPage() {
         </form>
       ) : (
         <>
-          {/* Editorial Cookbook Masthead (Sharp Dark Ink Title + Large Unobstructed Dish Photo) */}
+          {/* Full-Width Editorial Cookbook Title Banner */}
           <motion.header
             initial={{ opacity: 0, y: 12 }}
             animate={{ opacity: 1, y: 0 }}
-            className="print-compact-card print-avoid-break overflow-hidden rounded-[26px] border border-clay bg-[#FFFDF8] p-5 shadow-warm sm:p-6"
+            className="print-compact-card print-avoid-break overflow-hidden rounded-[26px] border border-clay bg-[#FFFDF8] shadow-warm"
           >
-            <div className="print-masthead grid items-center gap-5 md:grid-cols-[1.15fr_1fr]">
-              <div className="space-y-3">
+            <div className={`h-2 w-full ${catMeta.stripeClass}`} />
+            <div className="space-y-4 p-6 sm:p-8">
+              <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="flex flex-wrap items-center gap-2">
                   <RecipeStatusBadge status={record.status} />
-                  <span className="rounded-full border border-clay bg-parchment px-2.5 py-0.5 text-[11px] font-bold text-tamarind">
+                  <span className={`rounded-full px-3 py-0.5 text-[11px] font-bold ${catMeta.badgeClass}`}>
                     {record.category}
                   </span>
                   <span className="rounded-full bg-tamarind px-2.5 py-0.5 text-[11px] font-semibold text-white">
                     {record.languageMode}
                   </span>
                 </div>
-
-                <div>
-                  <h1 className="font-serif text-3xl font-bold leading-tight text-tamarind sm:text-4xl">
-                    {dishTitle}
-                  </h1>
-                  <p className="mt-1.5 inline-flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-terracotta">
-                    <User className="h-3.5 w-3.5" />
-                    Preserved from {record.speakerName}&apos;s voice
-                  </p>
-                </div>
-
-                {structured?.summary && (
-                  <p className="text-sm leading-relaxed text-tamarind-muted">
-                    {structured.summary}
-                  </p>
-                )}
-
-                {structured && (
-                  <div className="flex flex-wrap items-center gap-2 pt-1 text-xs font-bold text-tamarind">
-                    <span className="rounded-full border border-clay/80 bg-parchment px-3 py-1">
-                      {structured.ingredients.length} Ingredients
-                    </span>
-                    <span className="rounded-full border border-clay/80 bg-parchment px-3 py-1">
-                      {structured.steps.length} Steps
-                    </span>
-                    <span className="rounded-full border border-cardamom/30 bg-cardamom-soft px-3 py-1 text-cardamom">
-                      {groundingPct}% Spoken Grounded
-                    </span>
-                  </div>
-                )}
+                <span className="text-xs font-medium text-tamarind-muted">
+                  {new Date(record.createdAt).toLocaleDateString(undefined, {
+                    month: 'short',
+                    day: 'numeric',
+                    year: 'numeric',
+                  })}
+                </span>
               </div>
 
-              <button
-                type="button"
-                onClick={() => setPhotoModalOpen(true)}
-                className="print-masthead-photo group relative aspect-[3/2] min-h-[220px] w-full overflow-hidden rounded-2xl border border-clay bg-parchment text-left sm:min-h-[260px]"
-                aria-label={`View full ${dishTitle} photo`}
-              >
-                <img
-                  src={catMeta.image}
-                  alt={dishTitle}
-                  className="h-full w-full object-cover transition-transform duration-500 group-hover:scale-105"
-                />
-                <span className="no-print absolute bottom-2.5 right-2.5 inline-flex items-center gap-1 rounded-full bg-tamarind/80 px-2.5 py-1 text-[10px] font-semibold text-white opacity-90 backdrop-blur transition group-hover:opacity-100">
-                  <Maximize2 className="h-3 w-3" />
-                  Zoom
-                </span>
-              </button>
+              <div>
+                <h1 className="font-serif text-3xl font-bold leading-tight text-tamarind sm:text-4xl">
+                  {dishTitle}
+                </h1>
+                <p className="mt-2 inline-flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-terracotta">
+                  <User className="h-3.5 w-3.5" />
+                  Preserved from {record.speakerName}&apos;s voice
+                </p>
+              </div>
+
+              {structured?.summary && (
+                <p className="max-w-3xl text-sm leading-relaxed text-tamarind-muted sm:text-base">
+                  {structured.summary}
+                </p>
+              )}
+
+              {structured && (
+                <div className="flex flex-wrap items-center gap-2 border-t border-clay/60 pt-4 text-xs font-bold text-tamarind">
+                  <span className="rounded-full border border-clay/80 bg-parchment px-3 py-1">
+                    {structured.ingredients.length} Ingredients
+                  </span>
+                  <span className="rounded-full border border-clay/80 bg-parchment px-3 py-1">
+                    {structured.steps.length} Steps
+                  </span>
+                  {structured.servings && (
+                    <span className="rounded-full border border-clay/80 bg-parchment px-3 py-1">
+                      Serves: {structured.servings}
+                    </span>
+                  )}
+                  {structured.prepTime && (
+                    <span className="rounded-full border border-clay/80 bg-parchment px-3 py-1">
+                      Prep: {structured.prepTime}
+                    </span>
+                  )}
+                  {structured.cookTime && (
+                    <span className="rounded-full border border-clay/80 bg-parchment px-3 py-1">
+                      Cook: {structured.cookTime}
+                    </span>
+                  )}
+                  <span className="rounded-full border border-cardamom/30 bg-cardamom-soft px-3 py-1 text-cardamom">
+                    {groundingPct}% Spoken Grounded
+                  </span>
+                </div>
+              )}
             </div>
           </motion.header>
 
@@ -1003,6 +1013,39 @@ export function RecipeDetailPage() {
                       </ul>
                     </div>
                   )}
+
+                  {structured.aiOrganizedNotes && structured.aiOrganizedNotes.length > 0 && (
+                    <div className="print-avoid-break mt-3 rounded-2xl border border-clay/80 bg-parchment/45 px-4 py-3">
+                      <div className="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-cardamom">
+                        <Info className="h-3.5 w-3.5 text-cardamom" />
+                        Organized Kitchen Notes
+                      </div>
+                      <ul className="mt-1.5 space-y-1">
+                        {structured.aiOrganizedNotes.map((note, idx) => (
+                          <li key={idx} className="text-[13px] leading-snug text-tamarind-muted">
+                            &bull; {note}
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+                  )}
+
+                  {mergedGlossary.length > 0 && (
+                    <div className="print-avoid-break mt-3 flex flex-wrap items-center gap-2 rounded-2xl border border-clay/70 bg-white/70 px-4 py-2.5 text-xs">
+                      <span className="inline-flex items-center gap-1 font-bold uppercase tracking-wider text-terracotta">
+                        <Languages className="h-3.5 w-3.5" />
+                        Terms:
+                      </span>
+                      {mergedGlossary.slice(0, 5).map((entry, idx) => (
+                        <span
+                          key={idx}
+                          className="rounded-full border border-clay/80 bg-parchment px-2.5 py-0.5 text-tamarind"
+                        >
+                          <strong>{entry.phrase}</strong> &rarr; {entry.meaning}
+                        </span>
+                      ))}
+                    </div>
+                  )}
                 </motion.section>
               </div>
 
@@ -1157,36 +1200,6 @@ export function RecipeDetailPage() {
           speakerName={record.speakerName}
           steps={structured.steps}
         />
-      )}
-
-      {/* Dish Photo Lightbox */}
-      {photoModalOpen && (
-        <div
-          className="no-print fixed inset-0 z-50 flex items-center justify-center bg-tamarind/80 p-4 backdrop-blur-sm"
-          onClick={() => setPhotoModalOpen(false)}
-        >
-          <div
-            className="relative max-h-[88vh] max-w-3xl overflow-hidden rounded-3xl border border-clay bg-[#FFFDF8] p-2 shadow-2xl"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <button
-              type="button"
-              onClick={() => setPhotoModalOpen(false)}
-              className="absolute right-4 top-4 rounded-full bg-tamarind/80 p-2 text-white hover:bg-tamarind"
-              aria-label="Close dish photo"
-            >
-              <X className="h-4 w-4" />
-            </button>
-            <img
-              src={catMeta.image}
-              alt={dishTitle}
-              className="max-h-[78vh] w-full rounded-2xl object-contain"
-            />
-            <div className="px-3 py-2 text-center font-serif text-sm font-bold text-tamarind">
-              {dishTitle}
-            </div>
-          </div>
-        </div>
       )}
     </div>
   );

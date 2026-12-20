@@ -24,7 +24,6 @@ import { SqliteRecipeRepository } from './services/db/sqliteRecipeRepo.js';
 import { EventBridgeService } from './services/events/eventBridgeService.js';
 import { logStructured } from './services/logger.js';
 import { LocalAudioStorageService } from './services/storage/localStorage.js';
-import { RecipeImageService } from './services/images/recipeImageService.js';
 import { S3AudioStorageService } from './services/storage/s3Storage.js';
 
 export function createDefaultDependencies(): ApiDependencies {
@@ -42,7 +41,7 @@ export function createDefaultDependencies(): ApiDependencies {
       ? new AwsTranscribeService()
       : aiMode === 'groq'
       ? new GroqTranscriptionService(storage)
-      : aiMode === 'gemini'
+      : aiMode === 'gemini' || aiMode === 'hybrid-fast'
       ? new GeminiTranscriptionService(storage)
       : new SimulatedTranscriptionService();
   const extraction =
@@ -50,6 +49,10 @@ export function createDefaultDependencies(): ApiDependencies {
       ? new BedrockExtractionService()
       : aiMode === 'groq'
       ? new GroqExtractionService()
+      : aiMode === 'hybrid-fast'
+      ? env.groqApiKey
+        ? new GroqExtractionService()
+        : new GeminiExtractionService()
       : aiMode === 'gemini'
       ? new GeminiExtractionService()
       : new SimulatedStrandsExtractionService();
@@ -60,7 +63,6 @@ export function createDefaultDependencies(): ApiDependencies {
     transcription,
     extraction,
     eventBridge: new EventBridgeService(),
-    imageService: new RecipeImageService(storage),
   };
 }
 

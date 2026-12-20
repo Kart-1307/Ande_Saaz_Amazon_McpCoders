@@ -52,7 +52,20 @@ export function UploadPage() {
       return;
     }
 
-    const mime = selectedFile.type || 'audio/mpeg';
+    const ext = selectedFile.name.split('.').pop()?.toLowerCase() || '';
+    const extMimeMap: Record<string, string> = {
+      mp3: 'audio/mpeg',
+      wav: 'audio/wav',
+      m4a: 'audio/mp4',
+      mp4: 'audio/mp4',
+      ogg: 'audio/ogg',
+      flac: 'audio/flac',
+      webm: 'audio/webm',
+    };
+    const mime =
+      selectedFile.type && selectedFile.type.startsWith('audio/')
+        ? selectedFile.type
+        : extMimeMap[ext] || 'audio/mpeg';
 
     try {
       setUploading(true);
