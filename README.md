@@ -23,7 +23,7 @@
 
 ## AWS Serverless Architecture
 
-See [docs/architecture.mmd](docs/architecture.mmd), [docs/api-contract.md](docs/api-contract.md), the [AWS Account & Service Setup Guide](docs/aws-setup-guide.md), and the [Team KT & Onboarding Guide](docs/team-kt-guide.md).
+See [Architecture & Technical Reference (PDF)](docs/Andaaz_Se_Architecture_Document.pdf), [docs/architecture.mmd](docs/architecture.mmd), [docs/api-contract.md](docs/api-contract.md), and the [AWS Account & Service Setup Guide](docs/aws-setup-guide.md).
 
 | Component | AWS Service | Details |
 |---|---|---|
