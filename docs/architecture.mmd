@@ -1,25 +1,24 @@
-flowchart LR
-    User["User Browser\n(React 18 + TS + Tailwind)\nHosted: AWS Amplify"]
-    APIGW["Amazon API Gateway\n(HTTP API + CORS)\n/health, /recipes/*"]
-    APILambda["API Lambda\n(andaaz-se-api | Python 3.12)\nPresign, StartJob, Read/List"]
-    S3["Amazon S3 (Private Bucket)\nandaaz-se-media-<account-id>\nraw-audio/{id}.{ext}\ntranscripts/{id}.json"]
-    Transcribe["Amazon Transcribe\nBatch Job (en-IN / ta-IN / hi-IN)\nWrites JSON to S3"]
-    EventBridge["Amazon EventBridge\nRule: Transcribe Job State Change\nCOMPLETED / FAILED (prefix: andaaz-)"]
-    ProcLambda["Processor Lambda\n(andaaz-se-processor | Docker ECR)\nAWS Strands Agents SDK + Pydantic\n2-Pass Anti-Hallucination Audit"]
-    Bedrock["Amazon Bedrock\nClaude Haiku / Amazon Nova\nStructured JSON Inference"]
-    DDB["Amazon DynamoDB\n(AndaazSeRecipes - On-Demand)\nPK: FAMILY#<id>, SK: RECIPE#<id>\nGSI1-ByCreatedAt"]
-    CW["Amazon CloudWatch\nStructured JSON Logs & Billing Alarms"]
+flowchart TD
+    Browser["User Browser — AWS Amplify Hosting\n(https://ande-saaz-amazon-mcpcoders.amplify.app)\nReact 18 + Vite + TS + PDF Card Export"]
+    Caddy["Caddy v2.11.9 TLS Proxy\n(AWS EC2 Ubuntu 24.04 · us-east-1)\nhttps://18.215.171.38.sslip.io"]
+    AuthAPI["Auth Service (pm2: andaaz-auth)\nFastAPI + SQLite + bcrypt + HS256 JWT\n127.0.0.1:8001 (/auth/*)"]
+    NodeAPI["Core Recipe API (pm2: andaaz-node)\nNode.js 22 / TypeScript + Express + Zod + AWS SDK v3\n127.0.0.1:8002 (/recipes*, /dashboard*, /health)"]
+    S3["Amazon S3 (Private Bucket)\nandaaz-se-media-248262247763\nSSE-AES256 · raw-audio/user-<id>/ Vault"]
+    DDB["Amazon DynamoDB\nAndaazSeRecipes (On-Demand)\nPK: USER#<userId>, SK: RECIPE#<recipeId>\nGSI1-ByCreatedAt"]
+    EB["Amazon EventBridge\ndefault Event Bus\nsource: andaazse.recipes"]
+    Gemini["Google Gemini Audio\ngemini-3.5-flash-lite\nMultilingual Verbatim STT (EN / TA / HI / Auto)"]
+    Groq["Groq LPU Inference\nopenai/gpt-oss-120b\nSingle-Pass Structured JSON (Gemini Fallback)"]
+    Audit["Deterministic Anti-Hallucination Audit\nPreserves Spoken Quantities & EN/TA/HI Units"]
 
-    User -- "1,4,12. HTTP API calls" --> APIGW
-    APIGW --> APILambda
-    APILambda -- "2,13. Read/Write Metadata" --> DDB
-    User -- "3. Direct S3 Presigned PUT / GET" --> S3
-    APILambda -- "5. StartTranscriptionJob" --> Transcribe
-    Transcribe -- "6. Read raw-audio & Write transcript JSON" --> S3
-    Transcribe -- "7. Job State Change Event" --> EventBridge
-    EventBridge -- "8. Invoke Async" --> ProcLambda
-    ProcLambda -- "9. Read transcripts/{id}.json" --> S3
-    ProcLambda -- "10. 2-Pass Strands Extraction & Audit" --> Bedrock
-    ProcLambda -- "11. Save READY / FAILED Recipe" --> DDB
-    APILambda -. "Logs" .-> CW
-    ProcLambda -. "Logs" .-> CW
+    Browser -- "1. HTTPS Requests (/auth/* & /recipes*)" --> Caddy
+    Caddy -- "2a. Route /auth/*" --> AuthAPI
+    Caddy -- "2b. Route API & Health" --> NodeAPI
+    NodeAPI -- "3. Issue 15m Presigned PUT / 60m GET" --> S3
+    Browser -- "4. Direct S3 Audio Upload & Playback" --> S3
+    NodeAPI -- "5. User-Scoped Recipe CRUD" --> DDB
+    NodeAPI -- "6. Emit Pipeline Lifecycle Events" --> EB
+    NodeAPI -- "7. Stream Audio Buffer for STT" --> Gemini
+    Gemini -- "8. Verbatim Transcript" --> NodeAPI
+    NodeAPI -- "9. Extract Structured Recipe" --> Groq
+    Groq -- "10. Verify & Strip Fabricated Numbers" --> Audit
+    Audit -- "11. Save READY Recipe" --> DDB
