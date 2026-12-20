@@ -1,6 +1,8 @@
 # Andaaz Se — Preserving Traditional Recipes Through Voice & AI
 
-> **Team MCPcoders** · Winter Hacks 2026 (WeMakeDevs × AWS)
+> **Team MCPcoders** · Winter Hacks 2026 (WeMakeDevs × AWS)  
+> **Live Web Application (AWS Amplify):** https://ande-saaz-amazon-mcpcoders.amplify.app  
+> **Live HTTPS Backend Gateway (AWS EC2 + Caddy):** https://18.215.171.38.sslip.io/health
 
 **Andaaz Se** preserves elders' spoken family recipes in their authentic voice and culinary intuition (*"konjam"*, *"thoda sa"*, *"oru kai alavu"*, *"until the raw smell goes away"*). Original audio streams directly to private **Amazon S3**, structured recipes persist in **Amazon DynamoDB**, workflow events emit on **Amazon EventBridge**, and a low-latency **Hybrid-Fast AI pipeline** (Gemini Audio + Groq LPU + deterministic multilingual anti-hallucination audit) converts raw speech into an **Editorial Cookbook** without inventing unstated measurements.
 
@@ -36,11 +38,12 @@ See the full [Architecture & Technical Reference (PDF)](docs/Andaaz_Se_Architect
 
 | Component | Service / Stack | Details |
 |---|---|---|
-| **Frontend** | **React 18 + Vite + TypeScript + Tailwind + Framer Motion** | Editorial Cookbook UI, Web Audio recorder, Cook Mode, client-side PDF card export (`:5173`, deployable on **AWS Amplify Hosting**) |
-| **Auth Service** | **FastAPI + SQLite + bcrypt + HS256 JWT** (`backend/auth_api`) | User registration, login, profile updates, and signed JWT issuance (`:8001`) |
-| **Core Recipe API** | **Node.js / Express + TypeScript + Zod + AWS SDK v3** (`backend/node_api`) | JWT verification, presigned S3 upload/playback, DynamoDB CRUD, EventBridge dispatch, and AI pipeline orchestration (`:8002`) |
-| **Audio Storage** | **Amazon S3** (`S3AudioStorageService`) | Private bucket (`BlockPublicAccess` ON, `SSE-AES256`), permanent `raw-audio/user-<id>/` archive (falls back cleanly to `LocalAudioStorageService` offline) |
-| **Database** | **Amazon DynamoDB** (`AndaazSeRecipes`) | On-demand `PAY_PER_REQUEST`, single-table per-user isolation (`PK: USER#<userId>`, `SK: RECIPE#<recipeId>`, `GSI1-ByCreatedAt`; falls back to SQLite offline) |
+| **Frontend Hosting** | **AWS Amplify Hosting** (`https://ande-saaz-amazon-mcpcoders.amplify.app`) | React 18 + Vite + TypeScript + Tailwind + Framer Motion, auto-deployed from `main` (`frontend/` -> `dist`) |
+| **EC2 Compute & HTTPS** | **AWS EC2 (Ubuntu 24.04, `us-east-1`) + Caddy `v2.11.9` + `pm2`** | Terminates TLS on `https://18.215.171.38.sslip.io` and reverse-proxies `/auth/*` (`:8001`) and core API (`:8002`) |
+| **Auth Service** | **FastAPI + SQLite + bcrypt + HS256 JWT** (`backend/auth_api`) | User registration, login, profile updates, and signed JWT issuance (`:8001`, `pm2`: `andaaz-auth`) |
+| **Core Recipe API** | **Node.js 22 / Express + TypeScript + Zod + AWS SDK v3** (`backend/node_api`) | JWT verification, presigned S3 upload/playback, DynamoDB CRUD, EventBridge dispatch, and AI orchestration (`:8002`, `pm2`: `andaaz-node`) |
+| **Audio Storage** | **Amazon S3** (`S3AudioStorageService`) | Private bucket `andaaz-se-media-248262247763` (`BlockPublicAccess` ON, `SSE-AES256`), permanent `raw-audio/user-<id>/` archive, CORS enabled (`infra/cors.json`) |
+| **Database** | **Amazon DynamoDB** (`AndaazSeRecipes`) | On-demand `PAY_PER_REQUEST`, single-table per-user isolation (`PK: USER#<userId>`, `SK: RECIPE#<recipeId>`, `GSI1-ByCreatedAt`) |
 | **Orchestration Bus** | **Amazon EventBridge** (`EventBridgeService`) | Publishes `RecipeAudioUploaded`, `RecipeTranscriptionCompleted`, `RecipeReady`, and `RecipeUpdated` under source `andaazse.recipes` |
 | **AI Pipeline (`AI_MODE`)** | **`hybrid-fast` (Default)** · `groq` · `gemini` · `aws` · `demo` | Gemini (`gemini-3.5-flash-lite`) audio STT + Groq (`openai/gpt-oss-120b`) fast JSON extraction + deterministic EN/TA/HI audit |
 | **Serverless IaC Stack** | **AWS SAM** (`infra/template.yaml`) + Python Lambdas (`backend/api_handler`, `backend/recipe_processor`) | API Gateway HTTP API, `andaaz-se-api`, Docker ECR `andaaz-se-processor` (Strands Agents + Bedrock + Amazon Transcribe), CloudWatch + `$5`/`$15` SNS alarms |
@@ -178,6 +181,7 @@ This provisions the private S3 bucket, `AndaazSeRecipes` DynamoDB table, API Gat
 
 ## Verification Checklist
 
+- [x] **Live Cloud Hosting**: Deployed on **AWS Amplify Hosting** (`https://ande-saaz-amazon-mcpcoders.amplify.app`) backed by **AWS EC2 + Caddy HTTPS** (`https://18.215.171.38.sslip.io`).
 - [x] **Private S3 Vault**: Presigned `PUT` upload and 60-minute presigned `GET` playback with public access blocked.
 - [x] **DynamoDB Persistence**: Per-user partitioned items (`USER#<userId>`, `RECIPE#<recipeId>`) with reload persistence across `/dashboard`, `/library`, and `/recipes/:id`.
 - [x] **Anti-Hallucination & Loanwords**: `"konjam"`, `"thoda sa"`, `"some"` remain verbatim in `spokenQuantity`; English cooking words inside Tamil/Hindi audio stay in Latin script; `beginnerEstimate` stays cleanly separated.
